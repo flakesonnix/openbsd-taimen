@@ -21,6 +21,20 @@ Android ID, SIM IDs deliberately not collected/recorded.
 
 Matches desk research exactly (`docs/hardware.md`): taimen / MSM8998.
 
+### Build fingerprint (Phase C.1, read-only)
+
+| Property | Value |
+|---|---|
+| `ro.build.fingerprint` | `google/taimen/taimen:11/RP1A.201005.004.A1/6934943:user/release-keys` |
+| `ro.build.id` | `RP1A.201005.004.A1` |
+| `ro.build.version.incremental` | `6934943` |
+| `ro.vendor.build.fingerprint` | identical to `ro.build.fingerprint` |
+
+Matching stock factory image to fetch offline for Phase E shim analysis
+(do not flash it): `taimen-rp1a.201005.004.a1-factory-6934943.zip` from
+<https://developers.google.com/android/images#taimen> **[VERIFY filename/URL
+when downloading]**. Bootloader `TMZ30m` is consistent with this build.
+
 ## Kernel / CPU / memory
 
 - `uname -a`: `Linux localhost 4.4.223-g52750b8f2138-ab6846512 #1 SMP PREEMPT
@@ -33,6 +47,15 @@ Matches desk research exactly (`docs/hardware.md`): taimen / MSM8998.
     names only Kryo 400 (`0x804`/`0x805`) + Oryon — neither `0x800` nor
     `0x801` is named upstream; confirms PARTIAL verdict in
     `research/upstream-openbsd.md` §4.
+  - Verified against live `sys/arch/arm64/arm64/cpu.c` (`cpu_cores_qcom`,
+    `cpu_identify()`): implementer `0x51` selects the Qualcomm table; an
+    unlisted part prints `Unknown, MIDR 0x…` and continues generically
+    (feature/cache reporting from ID registers, no panic). Mitigations fall
+    back to firmware defaults for unknown parts: Spectre-V2 (firmware
+    branch-loop flush unless CSV2 says otherwise), Spectre-BHB (firmware /
+    PSCI trampoline), Spectre-V4 (firmware workaround unless SSBS),
+    CVE-2025-10263 (repeat-TLBI patch NOP-ed out). Kryo 280 errata handling
+    is therefore absent but boot is not blocked by the unknown MIDR.
 - `Hardware: Qualcomm Technologies, Inc MSM8998` (cpuinfo footer).
 - Memory: `MemTotal: 3749956 kB` (~3.58 GiB visible of nominal 4 GB;
   remainder is firmware carveouts — consistent with ABL DTB strategy,

@@ -18,6 +18,10 @@ owner consent (unlock wipes userdata). See README safety rules + `docs/debugging
 
 ## M1 — Device identification (needs USB connection + consent)
 
+- ✅ Android-side done (Phase C + C.1): taimen/MSM8998, build
+  `RP1A.201005.004.A1`, bootloader `TMZ30m`, slot `_b`, locked+green —
+  see `device/hardware-report.md`. Revised order: offline stock `boot.img`
+  analysis (Phase E prep) **before** Phase D fastboot reboot.
 - Phone: Developer options + USB debugging on, authorize workstation.
 - `adb devices -l`, then read-only collection per `docs/debugging.md` Phase C
   (getprops, cpuinfo/meminfo, DT compatibles/model, partitions/mounts, dmesg best-effort).
