@@ -48,7 +48,8 @@ Linux drivers are reference only; **do not copy Linux code** — write native Op
 
 ## Boot architecture (decision: shim, see boot-process.md)
 
-ABL (EDK2 `LinuxLoader`) loads gzipped "kernel" + appended DTB + ramdisk,
+ABL (EDK2 `LinuxLoader`) loads compressed "kernel" (gzip/LZ4F per probe)
++ appended DTB + ramdisk,
 patches taimen DTB, jumps `x0=DTB`. OpenBSD needs `x0=esym, x1=0, x2=FDT`.
 → Minimal position-aware shim in the kernel field loads `bsd.rd` ELF from the
 ramdisk field, patches a DTB copy (bootargs/stdout-path, memory verbatim),

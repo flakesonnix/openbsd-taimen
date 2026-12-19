@@ -36,7 +36,8 @@ needs a GCC-8998 clock driver + platform port first — heavier than a shim.
 
 `boot.img` (40 MiB partition, header cloned from stock — unpack and record
 first **[VERIFY ON DEVICE]**):
-- kernel field = shim binary, gzipped, DTB appended (ABL pipeline succeeds)
+- kernel field = Image-header shim, compressed (gzip or LZ4F — probe
+  decides, A1), DTB appended (ABL pipeline succeeds)
 - ramdisk field = OpenBSD `bsd.rd` ELF (bounds via ABL-patched
   `/chosen linux,initrd-start/end`)
 

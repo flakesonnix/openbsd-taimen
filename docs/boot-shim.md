@@ -38,8 +38,14 @@ pubkey 520, descriptors 2248, rollback_index 0, **flags 0** (verification on).
 **Shim design changes:** (1) kernel field needs appended valid DTB in our
 payload too (ABL pipeline consumes it; use stock base DTB copy as donor
 pattern — metadata above proves the mechanism); (2) shim itself is
-LZ4-decompressed by ABL before entry, so shim needs **no LZ4** — but keep
-tooling LZ4-aware; (3) ramdisk field is passed through compressed —
+decompressed by ABL before entry (Phase C.3/A1 verdict: arm64 kernel has
+no self-decompressor stub; shipped taimen ABL expands LZ4F by elimination
+though public CAF BootLib is gzip-only — codec set for payloads is
+**[VERIFY by post-unlock probe P1 gzip / P2 LZ4F / P0 raw]**; shim needs no
+kernel-field decompressor, but its decompressed form MUST start with a
+valid arm64 Image header (@+0 code, `ARM\x64` @+56) or ABL misclassifies
+it as a 32-bit kernel — device builds need an Image-header wrapper
+[TODO, QEMU builds unaffected]); (3) ramdisk field is passed through compressed —
 shim either gunzips `bsd.rd` (inflate needed) or we store raw ELF
 (simpler, size vs 40 MiB **[VERIFY]**); (4) v0 header clone only.
 
@@ -52,7 +58,7 @@ EL/cache state at entry, ramdisk-preservation. Do not assume.
 
 ## Contract gap (from Phase A)
 
-- ABL loads bootimg → kernel field (gzipped, DTB appended) + ramdisk field
+- ABL loads bootimg → kernel field (gzip/LZ4F per probe, DTB appended) + ramdisk field
   → patches taimen DTB (memory, `/chosen` cmdline, initrd bounds,
   `androidboot.dtbo_idx`) → jumps `x0=DTB PA, x1=x2=x3=0`, EL1, MMU off.
 - OpenBSD `locore0.S`→`initarm()` needs `x0=esym, x1=0, x2=FDT`, 2 MiB-aligned
@@ -74,8 +80,9 @@ EL/cache state at entry, ramdisk-preservation. Do not assume.
 6. Cache flush; jump `x0=esym, x1=0, x2=patched-DTB PA`, same EL as entered.
 
 Image layout: `boot.img` header cloned from stock (likely v1) →
-kernel=gzipped shim+appended DTB, ramdisk=`bsd.rd` ELF. Budget 40 MiB
-boot partition **[VERIFY bsd.rd gzipped size]**.
+kernel=compressed(Image-header shim)+appended DTB, ramdisk=`bsd.rd` ELF
+(raw preferred; stock arm64 `bsd.rd` raw 18.93 MiB fits 40 MiB with
+~19 MiB slack per Phase C.3/A12 measurement).
 
 ## Test strategy (host-side first)
 
@@ -91,3 +98,36 @@ boot partition **[VERIFY bsd.rd gzipped size]**.
 
 No UEFI, no U-Boot/EDK2 replacement, no storage/USB drivers, no display.
 Shim shares minimal UARTDM pokes with the later in-kernel `msm-uartdm` driver.
+
+## Phase C.3 implementation status (15-agent parallel build, verified)
+
+Host prototype built with `aarch64-none-elf-` GCC (nixpkgs
+`gcc-arm-embedded` is AArch32-only — do not use) **on mireo** (NixOS host,
+see `boot/README.md`), QEMU `virt` (cortex-a57, PL011) end-to-end:
+
+- `boot/entry.S` — Linux-protocol entry, saves DTB, own stack, EL preserved.
+- `boot/shim_main.c` — FDT validate/walk (`/chosen` initrd bounds, bootargs),
+  in-place bootargs patch to OpenBSD form `"bsd"`, ELF64 PT_LOAD loader with
+  ABL-style destination translation, overlap die-spins, `dc civac`+
+  `ic ialluis`+`dsb/isb`, `msr daifset`, jump `x0=esym,x1=0,x2=dtb` same EL.
+- `boot/uart.{c,h}` — polled PL011 (QEMU) and UARTDM (taimen, registers
+  verified vs Linux `msm_serial.c`: SR@0x8 TX_READY, ISR@0x14, TF@0x70,
+  NCF_TX@0x40; firmware clock/baud assumed) behind one API.
+- Host tools: `tools/bootimg_info.py`, `tools/mkbootimg_v0.py` (v0 builder),
+  `tools/fdt_check.py`, `tools/memcheck.py`, `tools/qemu_harness.sh`;
+  tests `tests/test_bootimg_info.py` + `tests/test_negative.py` (24 pass).
+
+Verified QEMU runs (mireo): physical payload →
+`PAYLOAD-ALIVE x0=esym x2=dtb`; VA-tagged OpenBSD-layout payload
+(`p_paddr=0xffffff8000200000`) → load-block translation exact
+(`dst = block_base + 0x200000`, entry PA correct). REAL OpenBSD ELF loads
+via `dst = block_base + (p_paddr & 0x7fffffffff)` (efiboot LOADADDR);
+`block_base` = 2 MiB-aligned after ramdisk/DTB ends (FDT outside block).
+
+**Known gaps before device use (do not skip):** (1) Image-header wrapper
+for ABL payload classification (above); (2) kernel-field encoding choice
+by probe P1/P2/P0; (3) DTB copy-to-scratch + `stdout-path`/`serial0`
+patch (shim currently patches ABL DTB in place, bootargs only — stock
+GENERIC has no UARTDM console anyway, kernel `msm-uartdm` driver needed);
+(4) ABL load PAs/EL/cache state; (5) `bsd.rd` payload build (OpenBSD VM;
+raw stock `bsd.rd` 18.93 MiB fits, TAIMEN config from RAMDISK).

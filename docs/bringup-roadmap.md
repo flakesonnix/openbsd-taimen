@@ -28,6 +28,12 @@ owner consent (unlock wipes userdata). See README safety rules + `docs/debugging
   (`docs/boot-shim.md`); host parser + synthetic tests in `tools/`/`tests/`.
   **Phase D is not needed for host-side shim development** — justified
   only later (getvar/slot confirmation) after explicit reboot consent.
+- ✅ Phase C.3 shim prototype (15-agent parallel build): freestanding
+  AArch64 shim + UART(UARTDM-verified) + host tools, built on mireo with
+  `aarch64-none-elf-`, QEMU-verified end-to-end for physical and
+  VA-tagged OpenBSD-layout payloads. Open gaps before device: Image-header
+  wrapper, ABL codec probe, DTB-copy/stdout-path, stock `bsd.rd` payload.
+  See `docs/boot-shim.md` + `boot/README.md`.
 - Phone: Developer options + USB debugging on, authorize workstation.
 - `adb devices -l`, then read-only collection per `docs/debugging.md` Phase C
   (getprops, cpuinfo/meminfo, DT compatibles/model, partitions/mounts, dmesg best-effort).

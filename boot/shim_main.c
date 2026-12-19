@@ -1,0 +1,488 @@
+/* Freestanding AArch64 boot shim: validate FDT, patch /chosen/bootargs,
+ * load uncompressed OpenBSD bsd ELF from ramdisk payload, clean D-caches,
+ * jump to e_entry with x0=esym, x1=0, x2=dtb_pa.  No libc/allocation. */
+#include "uart.h"
+#define FDT_MAGIC     0xd00dfeedu
+#define FDT_BEGIN_NODE 1u
+#define FDT_END_NODE   2u
+#define FDT_PROP       3u
+#define FDT_NOP        4u
+#define FDT_END        9u
+#define PT_LOAD        1u
+#define ELF_HDR_SIZE   64ul
+#define PHDR_MIN_SIZE  56ul
+#define MAX_PHDR       256ul
+#define MAX_DTB_SIZE   (16ul * 1024ul * 1024ul)
+/* Volatile byte reads: stop compiler widening to aligned-width loads
+ * (FDT/ELF fields can be 4-mod-8; bootloader SCTLR.A state unknown). */
+static unsigned long rd32be(volatile const unsigned char *p) {
+	return ((unsigned long)p[0] << 24) | ((unsigned long)p[1] << 16) |
+	       ((unsigned long)p[2] << 8) | (unsigned long)p[3];
+}
+static unsigned long rd64be(volatile const unsigned char *p) {
+	return (rd32be(p) << 32) | rd32be(p + 4);
+}
+static unsigned int rd16le(volatile const unsigned char *p) {
+	return (unsigned int)p[0] | ((unsigned int)p[1] << 8);
+}
+static unsigned long rd32le(volatile const unsigned char *p) {
+	return (unsigned long)p[0] | ((unsigned long)p[1] << 8) |
+	       ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
+}
+static unsigned long rd64le(volatile const unsigned char *p) {
+	return rd32le(p) | (rd32le(p + 4) << 32);
+}
+static unsigned long align_up(unsigned long v, unsigned long a) {
+	return (v + (a - 1)) & ~(a - 1);
+}
+
+/* Bounded length: returns end-s if no NUL found within [s,end). */
+static unsigned long bounded_len(const unsigned char *s,
+				  const unsigned char *end) {
+	volatile const unsigned char *p = s;
+	while (p < end && *p)
+		p++;
+	return (unsigned long)(p - s);
+}
+static int str_eq(const unsigned char *s, const char *lit) {
+	volatile const unsigned char *v = s;
+	unsigned long i = 0;
+	while (lit[i]) {
+		if (v[i] != (unsigned char)lit[i])
+			return 0;
+		i++;
+	}
+	return v[i] == 0;
+}
+/* Byte-wise; volatile stops compiler turning loop into libcall. */
+static void shim_memcpy(void *dst, const void *src, unsigned long n) {
+	volatile unsigned char *d = (volatile unsigned char *)dst;
+	volatile const unsigned char *s = (volatile const unsigned char *)src;
+	while (n--)
+		*d++ = *s++;
+}
+static void shim_memset(void *dst, int c, unsigned long n) {
+	volatile unsigned char *d = (volatile unsigned char *)dst;
+	while (n--)
+		*d++ = (unsigned char)c;
+}
+static __attribute__((noreturn)) void spin(void) {
+	for (;;)
+		__asm__ volatile("wfi" ::: "memory");
+}
+static __attribute__((noreturn)) void die(const char *msg) {
+	uart_puts("\r\nERROR: shim: ");
+	uart_puts(msg);
+	uart_puts("\r\n");
+	spin();
+}
+static __attribute__((noreturn)) void die_overlap(const char *what) {
+	uart_puts("\r\nOVERLAP: shim: ");
+	uart_puts(what);
+	uart_puts("\r\n");
+	spin();
+}
+static void phex(const char *label, unsigned long v) {
+	uart_puts(label);
+	uart_hex64((unsigned long long)v);
+}
+
+/* a0<a1, b0<b1 assumed with no wrap (callers validate ends). */
+static int ranges_overlap(unsigned long a0, unsigned long a1,
+			  unsigned long b0, unsigned long b1) {
+	return a0 < b1 && b0 < a1;
+}
+/* Clean D-cache to PoC for [start,end) using CTR_EL0 DminLine. */
+static void clean_dcache(unsigned long start, unsigned long end) {
+	unsigned long ctr, line, addr, n, i, aligned;
+
+	if (end <= start)
+		return;
+	__asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+	if (((ctr >> 16) & 0xf) <= 7)
+		line = 4ul << ((ctr >> 16) & 0xf); /* words -> bytes */
+	else
+		line = 64ul;
+	if (line < 16ul || line > 1024ul)
+		line = 64ul;
+
+	aligned = start & ~(line - 1);
+	n = (end - aligned + line - 1) / line;
+	for (i = 0; i < n; i++) {
+		addr = aligned + i * line;
+		__asm__ volatile("dc civac, %0" :: "r"(addr) : "memory");
+	}
+}
+
+/* Real OpenBSD/arm64 ELF has p_paddr == p_vaddr (0xffffff80... VA-tagged).
+ * efiboot LOADADDR translates: dst = block_base + (p_paddr & 0x7fffffffff).
+ * Physical ELF payloads (QEMU test) keep p_paddr verbatim. */
+static unsigned long load_dst(unsigned long p_paddr,
+			      unsigned long block_base)
+{
+	if ((p_paddr >> 48) != 0)
+		return block_base + (p_paddr & 0x7ffffffffful);
+	return p_paddr;
+}
+
+void shim_main(unsigned long dtb_pa)
+{
+	/* OpenBSD bootargs format is "<path> -<flags>" (first token is the
+	 * kernel path, skipped by process_kernel_args); a Linux console=
+	 * string would be misparsed. "bsd" alone is the minimal value. */
+	static const char bootargs_new[] = "bsd";
+	unsigned char *dtb;
+	unsigned long totalsize, version;
+	unsigned long off_struct, off_strings, size_struct, size_strings;
+	unsigned long struct_end_rel, strings_end_rel;
+	unsigned long pos, initrd_start = 0, initrd_end = 0;
+	unsigned char *bootargs_val = 0;
+	unsigned long bootargs_len = 0;
+	int have_start = 0, have_end = 0, have_bootargs = 0;
+	int depth = -1, chosen_depth = -1, in_chosen = 0;
+	unsigned long i;
+
+	uart_puts("\r\nshim: Pixel 2XL boot shim\r\n");
+	phex("shim: dtb_pa=0x", dtb_pa);
+	uart_puts("\r\n");
+
+	/* ---- 1. Validate FDT header ---- */
+	if (dtb_pa == 0)
+		die("null dtb_pa");
+	dtb = (unsigned char *)dtb_pa;
+	if (rd32be(dtb + 0) != FDT_MAGIC)
+		die("bad FDT magic");
+	totalsize = rd32be(dtb + 4);
+	if (totalsize < 40ul)
+		die("FDT totalsize too small");
+	/* NOTE: totalsize need NOT be 8-aligned (stock taimen appended
+	 * DTB totalsize is 392041); only dtb_pa alignment matters. */
+	if (totalsize > MAX_DTB_SIZE)
+		die("FDT totalsize exceeds 16MiB sanity");
+	version = rd32be(dtb + 20);
+	if (version != 16ul && version != 17ul)
+		die("unsupported FDT version");
+	off_struct = rd32be(dtb + 8);
+	off_strings = rd32be(dtb + 12);
+	if ((off_struct & 3ul) != 0 ||
+	    off_struct < (version == 17ul ? 40ul : 28ul) ||
+	    off_struct >= totalsize)
+		die("bad FDT off_dt_struct");
+	if (off_strings > totalsize)
+		die("bad FDT off_dt_strings");
+	if (version == 17ul) {
+		size_strings = rd32be(dtb + 32);
+		size_struct = rd32be(dtb + 36);
+		if (size_struct > totalsize - off_struct ||
+		    size_struct < 4ul)
+			die("FDT struct block out of bounds");
+		if (size_strings > totalsize - off_strings)
+			die("FDT strings block out of bounds");
+	} else {
+		size_struct = totalsize - off_struct;
+		size_strings = totalsize - off_strings;
+	}
+	struct_end_rel = off_struct + size_struct;
+	strings_end_rel = off_strings + size_strings;
+	phex("shim: FDT totalsize=0x", totalsize);
+	uart_puts(" version=");
+	uart_hex64((unsigned long long)version);
+	uart_puts("\r\n");
+
+	/* ---- 2. Walk FDT structure block ---- */
+	pos = off_struct;
+	for (;;) {
+		unsigned long token;
+
+		if (pos + 4ul > struct_end_rel)
+			die("truncated FDT structure block");
+		token = rd32be(dtb + pos);
+		pos += 4;
+		switch (token) {
+		case FDT_BEGIN_NODE: {
+			const unsigned char *name = dtb + pos;
+			unsigned long nl = bounded_len(name,
+						       dtb + struct_end_rel);
+
+			if (name + nl >= dtb + struct_end_rel)
+				die("unterminated FDT node name");
+			pos += align_up(nl + 1, 4);
+			if (pos > struct_end_rel)
+				die("FDT node name overruns block");
+			depth++;
+			if (depth == 1 && str_eq(name, "chosen")) {
+				in_chosen = 1;
+				chosen_depth = depth;
+			}
+			break;
+		}
+		case FDT_END_NODE:
+			if (depth < 0)
+				die("unbalanced FDT END_NODE");
+			if (in_chosen && depth == chosen_depth)
+				in_chosen = 0;
+			depth--;
+			break;
+		case FDT_PROP: {
+			unsigned long len, nameoff;
+			const unsigned char *val, *pname;
+			unsigned long pmax;
+
+			if (pos + 8ul > struct_end_rel)
+				die("truncated FDT PROP");
+			len = rd32be(dtb + pos);
+			nameoff = rd32be(dtb + pos + 4);
+			pos += 8;
+			val = dtb + pos;
+			if (len > struct_end_rel - pos)
+				die("FDT PROP value overruns block");
+			if (nameoff >= size_strings)
+				die("FDT PROP nameoff out of strings");
+			pname = dtb + off_strings + nameoff;
+			pmax = size_strings - nameoff;
+			if (bounded_len(pname, dtb + strings_end_rel) >= pmax)
+				die("unterminated FDT PROP name");
+			if (in_chosen && depth == chosen_depth) {
+				if (str_eq(pname, "linux,initrd-start")) {
+					if (len < 8ul)
+						die("initrd-start prop too short");
+					initrd_start = rd64be(val);
+					have_start = 1;
+				} else if (str_eq(pname, "linux,initrd-end")) {
+					if (len < 8ul)
+						die("initrd-end prop too short");
+					initrd_end = rd64be(val);
+					have_end = 1;
+				} else if (str_eq(pname, "bootargs") &&
+					   !have_bootargs) {
+					bootargs_val = (unsigned char *)val;
+					bootargs_len = len;
+					have_bootargs = 1;
+				}
+			}
+			pos += align_up(len, 4);
+			if (pos > struct_end_rel)
+				die("FDT PROP padding overruns block");
+			break;
+		}
+		case FDT_NOP:
+			break;
+		case FDT_END:
+			goto walker_done;
+		default:
+			die("unknown FDT token");
+		}
+	}
+walker_done:
+
+	if (!have_start || !have_end)
+		die("missing linux,initrd-start/end in /chosen");
+	if (initrd_start == 0 || initrd_end <= initrd_start)
+		die("bad initrd range");
+	phex("shim: initrd_start=0x", initrd_start);
+	phex(" initrd_end=0x", initrd_end);
+	uart_puts("\r\n");
+
+	if (have_bootargs) {
+		unsigned long b;
+
+		uart_puts("shim: bootargs: ");
+		for (b = 0; b < bootargs_len &&
+		     ((volatile unsigned char *)bootargs_val)[b]; b++)
+			uart_putc((char)((volatile unsigned char *)
+						bootargs_val)[b]);
+		uart_puts("\r\n");
+	} else {
+		uart_puts("shim: bootargs: (none)\r\n");
+	}
+
+	/* ---- 3. Patch bootargs in place, only if the new string fits ---- */
+	if (have_bootargs) {
+		if (bootargs_len >= sizeof(bootargs_new)) {
+			shim_memcpy(bootargs_val, bootargs_new,
+				    sizeof(bootargs_new));
+			if (bootargs_len > sizeof(bootargs_new))
+				shim_memset(bootargs_val + sizeof(bootargs_new),
+					    0,
+					    bootargs_len - sizeof(bootargs_new));
+			uart_puts("shim: bootargs overwritten in place\r\n");
+		} else {
+			uart_puts("shim: WARNING: bootargs too short, "
+				  "keeping original\r\n");
+		}
+	}
+
+	/* ---- 4. Parse ELF64 LE at initrd_start; validate all PT_LOADs ---- */
+	{
+		unsigned char *elf = (unsigned char *)initrd_start;
+		unsigned long initrd_size = initrd_end - initrd_start;
+		unsigned long phoff, phentsize, phnum, entry;
+		unsigned long esym_max = 0, load_count = 0;
+		unsigned long dtb_end = dtb_pa + totalsize;
+
+		if (initrd_size < ELF_HDR_SIZE)
+			die("ramdisk too small for ELF header");
+		if (rd32le(elf) != 0x464c457ful)
+			die("bad ELF magic");
+		if (*(volatile unsigned char *)(elf + 4) != 2)
+			die("ELF not 64-bit");
+		if (*(volatile unsigned char *)(elf + 5) != 1)
+			die("ELF not little-endian");
+		entry = rd64le(elf + 24);
+		phoff = rd64le(elf + 32);
+		phentsize = rd16le(elf + 54);
+		phnum = rd16le(elf + 56);
+		if (entry == 0)
+			die("ELF e_entry is null");
+		if (phnum == 0 || phnum > MAX_PHDR)
+			die("ELF e_phnum implausible");
+		if (phentsize < PHDR_MIN_SIZE)
+			die("ELF e_phentsize too small");
+		if (phoff > initrd_size ||
+		    phnum > (initrd_size - phoff) / phentsize)
+			die("ELF program headers out of ramdisk");
+
+		/* VA-tagged (OpenBSD) ELF: choose 2MiB-aligned 64MiB load
+		 * block after ramdisk source AND after DTB (FDT must stay
+		 * outside the block; kernel pmap_steal would zero it). */
+		unsigned long block_base = 0;
+		if ((entry >> 48) != 0) {
+			unsigned long hi_end = initrd_end > dtb_end ?
+				initrd_end : dtb_end;
+			block_base = align_up(hi_end + 0x100000ul, 0x200000ul);
+			phex("shim: VA-tagged ELF block_base=0x", block_base);
+			uart_puts("\r\n");
+		}
+
+		/* Pass 1: validate (no copies yet if a later segment fails). */
+		for (i = 0; i < phnum; i++) {
+			const unsigned char *ph =
+				elf + phoff + i * phentsize;
+			unsigned long p_type = rd32le(ph + 0);
+			unsigned long p_offset, p_paddr, p_filesz, p_memsz;
+			unsigned long dest0, dest1, src0, src1, j;
+
+			if (p_type != PT_LOAD)
+				continue;
+			p_offset = rd64le(ph + 8);
+			p_paddr = rd64le(ph + 24);
+			p_filesz = rd64le(ph + 32);
+			p_memsz = rd64le(ph + 40);
+			if (p_filesz > p_memsz)
+				die("PT_LOAD p_filesz > p_memsz");
+			if (p_memsz == 0)
+				continue;
+			if (p_offset > initrd_size ||
+			    p_filesz > initrd_size - p_offset)
+				die("PT_LOAD source out of ramdisk");
+			if (p_paddr == 0)
+				die("PT_LOAD p_paddr is null");
+			dest0 = load_dst(p_paddr, block_base);
+			if (p_memsz > ~0ul - dest0)
+				die_overlap("segment destination wraps");
+			dest1 = dest0 + p_memsz;
+			src0 = initrd_start + p_offset;
+			src1 = src0 + p_filesz;
+			if (ranges_overlap(dest0, dest1, dtb_pa, dtb_end))
+				die_overlap("segment destination vs DTB");
+			/* Dest may sit in ramdisk only past this segment's
+			 * own source end, and must not hit a later source. */
+			if (ranges_overlap(dest0, dest1,
+					   initrd_start, initrd_end)) {
+				if (dest0 < src1)
+					die_overlap("segment destination "
+						    "vs ramdisk source");
+				for (j = i + 1; j < phnum; j++) {
+					const unsigned char *phj = elf + phoff +
+						j * phentsize;
+					unsigned long jsrc0, jsrc1;
+
+					if (rd32le(phj + 0) != PT_LOAD)
+						continue;
+					jsrc0 = initrd_start + rd64le(phj + 8);
+					jsrc1 = jsrc0 + rd64le(phj + 32);
+					if (jsrc1 > jsrc0 &&
+					    ranges_overlap(dest0, dest1,
+							   jsrc0, jsrc1))
+						die_overlap("segment destination "
+							    "vs later ramdisk "
+							    "source");
+				}
+			}
+			load_count++;
+			if (dest1 > esym_max)
+				esym_max = dest1;
+			phex("shim: PT_LOAD paddr=0x", p_paddr);
+			phex(" dst=0x", dest0);
+			phex(" filesz=0x", p_filesz);
+			phex(" memsz=0x", p_memsz);
+			uart_puts("\r\n");
+		}
+		if (load_count == 0)
+			die("no PT_LOAD segments");
+		{
+			unsigned long esym = align_up(esym_max, 8);
+
+			phex("shim: entry=0x", entry);
+			phex(" esym=0x", esym);
+			uart_puts("\r\n");
+
+			/* ---- 5. Pass 2: copy segments + zero BSS ---- */
+			for (i = 0; i < phnum; i++) {
+				const unsigned char *ph =
+					elf + phoff + i * phentsize;
+				unsigned long p_offset, p_paddr;
+				unsigned long p_filesz, p_memsz;
+
+				if (rd32le(ph + 0) != PT_LOAD)
+					continue;
+				p_offset = rd64le(ph + 8);
+				p_paddr = rd64le(ph + 24);
+				p_filesz = rd64le(ph + 32);
+				p_memsz = rd64le(ph + 40);
+				if (p_memsz == 0)
+					continue;
+				{
+					unsigned long dst =
+						load_dst(p_paddr, block_base);
+					shim_memcpy((void *)dst,
+						    elf + p_offset, p_filesz);
+					if (p_memsz > p_filesz)
+						shim_memset((void *)(dst + p_filesz),
+							    0, p_memsz - p_filesz);
+					clean_dcache(dst, dst + p_memsz);
+				}
+			}
+			clean_dcache(dtb_pa, dtb_end);
+			__asm__ volatile("dsb sy" ::: "memory");
+			__asm__ volatile("ic ialluis" ::: "memory");
+			__asm__ volatile("dsb sy" ::: "memory");
+			__asm__ volatile("isb" ::: "memory");
+
+			uart_puts("shim: jumping to kernel\r\n");
+
+			/*
+			 * x0=esym, x1=0, x2=dtb_pa, branch to entry at
+			 * current EL.  Load entry via pointer first so
+			 * the arg moves cannot clobber the operands.
+			 */
+			{
+				unsigned long entry_pa =
+					load_dst(entry, block_base);
+				__asm__ volatile(
+					"ldr x9, [%0]\n\t"
+					"mov x0, %1\n\t"
+					"mov x1, #0\n\t"
+					"mov x2, %2\n\t"
+					"msr daifset, #0xf\n\t"
+					"br x9\n"
+					:: "r"(&entry_pa), "r"(esym),
+					   "r"(dtb_pa)
+					: "x0", "x1", "x2", "x9", "memory");
+			}
+		}
+	}
+
+	for (;;)
+		__asm__ volatile("wfi" ::: "memory");
+}
