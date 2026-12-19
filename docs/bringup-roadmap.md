@@ -40,6 +40,11 @@ owner consent (unlock wipes userdata). See README safety rules + `docs/debugging
   VA-load-block, esym, FDT-outside-block) validated against real kernel.
   Next: Image-header wrapper + device codec probe plan, kernel UARTDM
   console driver, TAIMEN config build in OpenBSD VM.
+- ✅ Phase C.7 first TAIMEN boot: own `bsd` (SHA256 `8975d828…`) through
+  shim in QEMU virt → autoconf → `root device:` prompt, qcuartdm cleanly
+  skipped on virt DTB (`tests/fixtures/taimen-qemu-boot.log`). Cast audit
+  `research/fdt-cons-audit.md`. Next (C.8): GCC clocks/TLMM for UARTDM,
+  then hardware probes after explicit unlock decision.
 - ✅ Phase C.5 taimen platform integration: EL2 entry PASS (x29 shim bug
   found+fixed), Image-header shim + compressing bootimg builder, real
   taimen DTB/DTBO analysis (`research/taimen-dtb.md`), 8.0 ABI audit

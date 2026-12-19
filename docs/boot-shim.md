@@ -175,6 +175,24 @@ Not yet done: TAIMEN bsd boot-tested on QEMU virt (pluart path) or
 taimen (needs probe/unlock decision); tty wedge for UARTDM;
 GCC/TLMM clocks (UART clock still assumed firmware-on).
 
+## Phase C.7 — first TAIMEN kernel boot (verified in QEMU)
+
+Own TAIMEN `bsd` (15,854,296 B, SHA256 `8975d828…23db`, built in the
+OpenBSD VM from repo `kernel/TAIMEN` + `kernel/qcuartdm.c`) boots through
+the shim on QEMU `virt` to the `root device:` prompt — expected terminal
+state for the generic-root TAIMEN config (no embedded rd image yet;
+installer prompt requires stock `bsd.rd` as in C.4). Log:
+`tests/fixtures/taimen-qemu-boot.log`. `qcuartdm` logs zero lines on
+virt DTB (no UARTDM node — clean skip, no panic), PL011 console as
+intended. This is kernel-integration proof, **not** a UARTDM hardware
+test (QEMU has no MSM UARTDM).
+
+Also resolved in C.7: `fdt_find_cons()` cast audit
+(`research/fdt-cons-audit.md`) — return value is an internal node
+pointer, `stdout_node` (int OF handle) is set as side effect; driver
+now uses the return only as success flag. Patch regenerated and
+VM-rebuilt (this C.7 binary includes the fix).
+
 ## Phase C.3 implementation status (15-agent parallel build, verified)
 
 Host prototype built with `aarch64-none-elf-` GCC (nixpkgs

@@ -333,13 +333,12 @@ qcuartdm_fdt_attach(struct device *parent, struct device *self, void *aux)
 	 * of fdt_find_cons(). If the machdep consinit() hook is absent,
 	 * resolve stdout-path here so the fallback below can ever fire.
 	 */
-	if (stdout_node == 0) {
-		void *n;
-		if ((n = fdt_find_cons("qcom,msm-uartdm-v1.4")) == NULL)
-			n = fdt_find_cons("qcom,msm-uartdm");
-		if (n != NULL)
-			stdout_node = (int)(uintptr_t)n;
-	}
+	if (stdout_node == 0 &&
+	    fdt_find_cons("qcom,msm-uartdm-v1.4") == NULL)
+		(void)fdt_find_cons("qcom,msm-uartdm");
+	/* stdout_node (int OF handle) is set by fdt_find_cons() on a
+	 * compatible match; its return value is an internal node pointer
+	 * and must never be truncated into the handle. */
 	console = (faa->fa_node == stdout_node);
 	if (console) {
 		sc->sc_conspeed = stdout_speed ? stdout_speed : B115200;
