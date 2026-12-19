@@ -420,6 +420,25 @@ walker_done:
 		}
 		if (load_count == 0)
 			die("no PT_LOAD segments");
+		/* Preflight: e_entry must land inside a loaded PT_LOAD. */
+		{
+			int entry_ok = 0;
+			for (i = 0; i < phnum; i++) {
+				const unsigned char *ph =
+					elf + phoff + i * phentsize;
+				unsigned long pa, ms;
+				if (rd32le(ph + 0) != PT_LOAD)
+					continue;
+				pa = rd64le(ph + 24);
+				ms = rd64le(ph + 40);
+				if (entry >= pa && entry - pa < ms) {
+					entry_ok = 1;
+					break;
+				}
+			}
+			if (!entry_ok)
+				die("ELF e_entry outside all PT_LOADs");
+		}
 		{
 			unsigned long esym = align_up(esym_max, 8);
 
@@ -459,6 +478,16 @@ walker_done:
 			__asm__ volatile("dsb sy" ::: "memory");
 			__asm__ volatile("isb" ::: "memory");
 
+			{
+				unsigned long cel = 0, sctlr = 0, daif = 0;
+				__asm__ volatile("mrs %0, CurrentEL" : "=r"(cel));
+				__asm__ volatile("mrs %0, sctlr_el1" : "=r"(sctlr));
+				__asm__ volatile("mrs %0, daif" : "=r"(daif));
+				phex("shim: state EL=0x", cel >> 2);
+				phex(" SCTLR_EL1=0x", sctlr);
+				phex(" DAIF=0x", daif);
+				uart_puts("\r\n");
+			}
 			uart_puts("shim: jumping to kernel\r\n");
 
 			/*

@@ -34,6 +34,12 @@ owner consent (unlock wipes userdata). See README safety rules + `docs/debugging
   VA-tagged OpenBSD-layout payloads. Open gaps before device: Image-header
   wrapper, ABL codec probe, DTB-copy/stdout-path, stock `bsd.rd` payload.
   See `docs/boot-shim.md` + `boot/README.md`.
+- ✅ Phase C.4 real-kernel integration: stock OpenBSD 8.0 `bsd.rd` boots
+  through shim in QEMU to installer prompt (log:
+  `tests/fixtures/obsd-qemu-boot.log`). Entry ABI (EL1/MMU-off/DAIF,
+  VA-load-block, esym, FDT-outside-block) validated against real kernel.
+  Next: Image-header wrapper + device codec probe plan, kernel UARTDM
+  console driver, TAIMEN config build in OpenBSD VM.
 - Phone: Developer options + USB debugging on, authorize workstation.
 - `adb devices -l`, then read-only collection per `docs/debugging.md` Phase C
   (getprops, cpuinfo/meminfo, DT compatibles/model, partitions/mounts, dmesg best-effort).

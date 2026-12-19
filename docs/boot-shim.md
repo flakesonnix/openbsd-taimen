@@ -99,6 +99,30 @@ kernel=compressed(Image-header shim)+appended DTB, ramdisk=`bsd.rd` ELF
 No UEFI, no U-Boot/EDK2 replacement, no storage/USB drivers, no display.
 Shim shares minimal UARTDM pokes with the later in-kernel `msm-uartdm` driver.
 
+## Phase C.4 — real OpenBSD kernel through the shim (verified in QEMU)
+
+Stock OpenBSD 8.0 arm64 `bsd.rd` (SHA-256 `c22318df…efc` vs CDN, raw ELF
+19,851,545 B in ramdisk field @`0x48000000`, QEMU-virt DTB fixture with
+`/chosen linux,initrd-*` @`0x44000000`) boots **through the unmodified
+C.3 shim to the installer prompt** on mireo QEMU (`virt`, cortex-a57,
+EL1): `OpenBSD 8.0 (RAMDISK)`, `pluart0: console`, `agtimer0`,
+`root on rd0a`, `(I)nstall, (U)pgrade, (A)utoinstall or (S)hell?`.
+Full serial log: `tests/fixtures/obsd-qemu-boot.log` (86 lines).
+
+Measured shim state at jump: `EL=1 SCTLR_EL1=0xc50838` (M=0,C=0) `DAIF=0x3c0`
+(masked) — matches OpenBSD `locore0.S` assumptions (MMU/D-cache off,
+2 MiB-aligned entry `block_base+0x200000`, 64 MiB block, FDT outside block
+at `0x44000000`, bootargs absent→defaults). VA-segment translation:
+`block_base=0x49400000`, LOAD dsts `0x49600000/0x49c00000/0x49e00000`,
+`esym=0x4aabf500`. This validates the full entry ABI against a real
+kernel, not just payloads. EL2-entry path (`drop_to_el1`) not yet tested.
+
+Remaining for device (unchanged): Image-header wrapper + codec probe,
+DTB copy-to-scratch + `stdout-path` patch, kernel-side `msm-uartdm`
+console driver (stock GENERIC is silent on taimen UARTDM), ABL PAs.
+UARTDM register evidence for that driver: Linux `msm_serial.c`
+(SR@0x8, ISR@0x14, TF@0x70, NCF_TX@0x40) — see `boot/uart.c` comments.
+
 ## Phase C.3 implementation status (15-agent parallel build, verified)
 
 Host prototype built with `aarch64-none-elf-` GCC (nixpkgs
