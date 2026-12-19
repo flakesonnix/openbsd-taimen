@@ -40,6 +40,12 @@ owner consent (unlock wipes userdata). See README safety rules + `docs/debugging
   VA-load-block, esym, FDT-outside-block) validated against real kernel.
   Next: Image-header wrapper + device codec probe plan, kernel UARTDM
   console driver, TAIMEN config build in OpenBSD VM.
+- ✅ Phase C.5 taimen platform integration: EL2 entry PASS (x29 shim bug
+  found+fixed), Image-header shim + compressing bootimg builder, real
+  taimen DTB/DTBO analysis (`research/taimen-dtb.md`), 8.0 ABI audit
+  PASS, UARTDM kernel driver v0 (`kernel/qcuartdm.c`, uncompiled vs tree),
+  QEMU regression 5/5. Hardware test plan: `docs/hardware-test-plan.md`
+  (probe-gated on explicit unlock decision; Phase D still deferred).
 - Phone: Developer options + USB debugging on, authorize workstation.
 - `adb devices -l`, then read-only collection per `docs/debugging.md` Phase C
   (getprops, cpuinfo/meminfo, DT compatibles/model, partitions/mounts, dmesg best-effort).

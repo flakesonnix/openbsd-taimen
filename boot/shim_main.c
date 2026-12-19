@@ -420,6 +420,15 @@ walker_done:
 		}
 		if (load_count == 0)
 			die("no PT_LOAD segments");
+		/* VA-tagged OpenBSD layout preflight (A4-P1): entry must sit
+		 * at block+0x200000 and the whole image inside the 64MiB block. */
+		if (block_base != 0) {
+			if ((entry & 0x7ffffffffful) != 0x200000ul)
+				die("ELF entry not at block+0x200000");
+			if (esym_max <= block_base ||
+			    esym_max - block_base > 64ul * 1024ul * 1024ul)
+				die("ELF span exceeds 64MiB block");
+		}
 		/* Preflight: e_entry must land inside a loaded PT_LOAD. */
 		{
 			int entry_ok = 0;
@@ -504,10 +513,13 @@ walker_done:
 					"mov x1, #0\n\t"
 					"mov x2, %2\n\t"
 					"msr daifset, #0xf\n\t"
+					"mov x29, xzr\n\t"
+					"mov x30, xzr\n\t"
 					"br x9\n"
 					:: "r"(&entry_pa), "r"(esym),
 					   "r"(dtb_pa)
-					: "x0", "x1", "x2", "x9", "memory");
+					: "x0", "x1", "x2", "x9", "x29", "x30",
+					  "memory");
 			}
 		}
 	}

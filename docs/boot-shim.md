@@ -123,6 +123,38 @@ console driver (stock GENERIC is silent on taimen UARTDM), ABL PAs.
 UARTDM register evidence for that driver: Linux `msm_serial.c`
 (SR@0x8, ISR@0x14, TF@0x70, NCF_TX@0x40) — see `boot/uart.c` comments.
 
+## Phase C.5 — taimen platform integration (verified host-side)
+
+Six targeted workstreams, built/tested on mireo, no device contact:
+
+- **EL2 entry PASS** (`tests/el2_run.sh`, log `tests/fixtures/obsd-qemu-el2.log`):
+  found+fixed a real shim bug — C frame pointer in `x29` corrupted the
+  kernel's `drop_to_el1` VBAR_EL2 computation. Shim now zeroes `x29/x30`
+  before the jump (also EL1-safe; filtered regression re-verified PASS).
+  EL2 run additionally requires PSCI conduit `smc` in DT (taimen stock
+  DTB already `method="smc"`; QEMU virt fixture is `hvc` — test-only patch).
+- **Image-header variant + builder**: `boot/image_header.S` (64 B,
+  `ARM\x64`=`0x644d5241` @+56, branch-to-+64 preserves x0) → `shim-image.bin`
+  via Makefile; `tools/mkbootimg_v0.py --compress {none,gzip,lz4}
+  --append-dtb` round-trips through `bootimg_info.py`. ABL `text_offset`
+  semantics + accepted codec remain probe items (P1/P2/P0, see
+  `docs/hardware-test-plan.md`).
+- **Real taimen DTB analysis** (`research/taimen-dtb.md`): stock base DTB
+  already carries `stdout-path="serial0"`; DTBO idx12 enables
+  `serial@0c1b0000` + console pinmux, touch FTM4 live (SW49408 disabled),
+  panel nodes added; ABL patches `/memory` (shipped 0/0) at runtime.
+- **OpenBSD 8.0 ABI audit** (`research/openbsd80-abi.md`): shim PASS vs
+  GENERIC+RAMDISK ELFs; entry-mask/span asserts added (A4-P1); GENERIC
+  `bsd` also boots through shim to `root device:` prompt.
+- **UARTDM kernel driver** (`kernel/qcuartdm.c`, console-only v0,
+  OpenBSD-style, register-verified; NOT yet compiled against a real
+  OpenBSD tree — integration steps in file header/research notes).
+- **Regression suite** (`tests/run_qemu_regression.sh`): 5/5 PASS on
+  mireo (host tests, build, physical, VA-tagged, real `bsd.rd` EL1).
+
+Still gated on hardware probes: ABL load/DTB PAs, entry EL in ABL,
+codec acceptance, UARTDM clock state. No unlock authorized.
+
 ## Phase C.3 implementation status (15-agent parallel build, verified)
 
 Host prototype built with `aarch64-none-elf-` GCC (nixpkgs

@@ -9,10 +9,16 @@ Clones the verified stock taimen (Pixel 2 XL) layout:
 * ``os_version`` field default ``0x1600014a``
 * default cmdline is the stock taimen string (see ``DEFAULT_CMDLINE``)
 
-The kernel payload is taken as a single blob: a caller that wants the
-stock ``Image.lz4-dtb`` / ``Image.gz-dtb`` pattern concatenates its shim
-binary and appended DTB bytes itself before passing the file / bytes here.
-This builder performs no compression and has no separate DTB field (v0).
+Kernel-field compression (``compress=`` / ``--compress``): ``none``
+stores the kernel blob verbatim; ``gzip`` frames it with the stdlib
+``gzip`` module at level 9 with ``mtime=0`` (deterministic bytes);
+``lz4`` frames it with the optional third-party ``lz4`` module
+(``lz4.frame``) and raises a clear ``ImportError`` when that module is
+absent.  ``append_dtb=`` / ``--append-dtb FILE`` appends raw DTB bytes
+after the (possibly compressed) kernel stream, mirroring the stock
+``Image.lz4-dtb`` / ``Image.gz-dtb`` pattern (v0 has no separate DTB
+field in the header).  The DTB bytes are appended verbatim; validating
+that they are a well-formed FDT is the caller's responsibility.
 
 Header ``id`` field (AOSP mkbootimg algorithm): SHA-1 over, for each of
 kernel, ramdisk and second (in that order, even when empty)::
@@ -21,10 +27,15 @@ kernel, ramdisk and second (in that order, even when empty)::
 
 i.e. ``SHA1(kernel||size32||ramdisk||size32||second||size32)``.  The
 20-byte digest is padded with zero bytes to the 32-byte (8 x uint32)
-``id`` field.  Use ``compute_id=False`` / ``--no-sha1-id`` for an all-zero
-``id`` instead.
+``id`` field.  ``kernel`` here is the FINAL stored kernel field --
+after compression and appended-DTB concatenation -- matching AOSP
+mkbootimg, which hashes the bytes it actually stores (stock mkbootimg
+receives an already-compressed ``Image.lz4-dtb`` file, so its ``id``
+covers the compressed bytes plus appended DTB).  Use
+``compute_id=False`` / ``--no-sha1-id`` for an all-zero ``id`` instead.
 
-Stdlib only.  This tool only writes a host file; it never flashes a device.
+Stdlib only (plus optional ``lz4``).  This tool only writes a host
+file; it never flashes a device.
 
 Usage:
     mkbootimg_v0.py --kernel K --ramdisk R --out O [--page 4096]
@@ -32,10 +43,12 @@ Usage:
                     [--second-addr 0] [--tags-addr 0x100]
                     [--os-version 0x1600014a] [--cmdline ...]
                     [--second SECOND] [--name NAME]
+                    [--compress {none,gzip,lz4}] [--append-dtb FILE]
                     [--pad-to 41943040]
 """
 
 import argparse
+import gzip
 import hashlib
 import os
 import struct
@@ -52,11 +65,15 @@ __all__ = [
     "DEFAULT_TAGS_ADDR",
     "DEFAULT_OS_VERSION",
     "DEFAULT_CMDLINE",
+    "SUPPORTED_COMPRESSIONS",
     "align_up",
     "compute_boot_id",
+    "compress_kernel",
     "build_bootimg",
     "main",
 ]
+
+SUPPORTED_COMPRESSIONS = ("none", "gzip", "lz4")
 
 BOOT_MAGIC = b"ANDROID!"
 HEADER_SIZE = 1632
@@ -158,6 +175,47 @@ def compute_boot_id(kernel, ramdisk, second=b""):
     return digest + b"\x00" * (_ID_SIZE - len(digest))
 
 
+def _normalize_compress(compress):
+    """Validate/normalize a compression mode to 'none'|'gzip'|'lz4'."""
+    if compress is None:
+        return "none"
+    if not isinstance(compress, str):
+        raise TypeError(
+            f"compress must be a str, got {type(compress).__name__}")
+    mode = compress.strip().lower()
+    if mode not in SUPPORTED_COMPRESSIONS:
+        raise ValueError(
+            f"compress must be one of {', '.join(SUPPORTED_COMPRESSIONS)}, "
+            f"got {compress!r}")
+    return mode
+
+
+def compress_kernel(data, compress="none"):
+    """Compress ``data`` for the kernel field; return the stored bytes.
+
+    ``none`` returns the bytes unchanged, ``gzip`` uses stdlib gzip at
+    level 9 with ``mtime=0`` (deterministic), and ``lz4`` uses the
+    optional ``lz4.frame`` module, raising ``ImportError`` with an
+    explanatory message when it is not installed.
+    """
+    mode = _normalize_compress(compress)
+    data = bytes(data)
+    if mode == "none":
+        return data
+    if mode == "gzip":
+        return gzip.compress(data, compresslevel=9, mtime=0)
+    # mode == "lz4"
+    try:
+        import lz4.frame  # type: ignore[import-untyped]
+    except ImportError as exc:
+        raise ImportError(
+            "lz4 kernel compression requires the optional 'lz4' Python "
+            "module (lz4.frame); install it (e.g. nix shell with "
+            "python3.withPackages ps.lz4) or use --compress gzip/none"
+        ) from exc
+    return lz4.frame.compress(data)
+
+
 def build_bootimg(kernel=None, ramdisk=None, second=b"", *,
                   page_size=DEFAULT_PAGE_SIZE,
                   kernel_addr=DEFAULT_KERNEL_ADDR,
@@ -171,6 +229,8 @@ def build_bootimg(kernel=None, ramdisk=None, second=b"", *,
                   base=0,
                   compute_id=True,
                   boot_id=None,
+                  compress="none",
+                  append_dtb=None,
                   **kwargs):
     """Build a complete Android boot image v0 and return it as ``bytes``.
 
@@ -179,12 +239,21 @@ def build_bootimg(kernel=None, ramdisk=None, second=b"", *,
     Addresses are stored verbatim (stock values are base-relative);
     ``base`` (default 0) is added to each address when given.
 
+    ``compress``: ``'none'`` (default), ``'gzip'`` or ``'lz4'`` --
+    applied to the kernel blob only (see :func:`compress_kernel`).
+    ``append_dtb``: optional DTB bytes (or path) appended after the
+    compressed kernel stream, stock ``Image.*-dtb`` style.  The
+    ``id`` field is computed over the final stored kernel field,
+    i.e. compressed bytes plus appended DTB (AOSP semantics).
+
     ``pad_to``: if given and non-zero, zero-pad the result to exactly
     that many bytes (must be >= the aligned image size).  ``0``/``None``
     means no padding beyond page alignment.
 
     Raises ``ValueError`` for a non-power-of-two page size, a cmdline of
-    1536 bytes or more, or any field that does not fit its slot.
+    1536 bytes or more, an unknown ``compress`` mode, or any field that
+    does not fit its slot.  Raises ``ImportError`` for ``compress='lz4'``
+    when the optional ``lz4`` module is absent.
     """
     # ---- aliases (accepted kwargs) -----------------------------------
     if kernel is None:
@@ -227,6 +296,12 @@ def build_bootimg(kernel=None, ramdisk=None, second=b"", *,
         if boot_id is not None:
             raise TypeError("boot id given both as boot_id= and id=")
         boot_id = kwargs.pop("id")
+    for alias in ("compression", "kernel_compression"):
+        if alias in kwargs:
+            compress = kwargs.pop(alias)
+    for alias in ("appended_dtb", "dtb"):
+        if alias in kwargs:
+            append_dtb = kwargs.pop(alias)
     if kwargs:
         raise TypeError(
             "unexpected keyword argument(s): " + ", ".join(sorted(kwargs))
@@ -240,6 +315,13 @@ def build_bootimg(kernel=None, ramdisk=None, second=b"", *,
     kernel_b = _coerce_bytes(kernel, "kernel")
     ramdisk_b = _coerce_bytes(ramdisk, "ramdisk")
     second_b = _coerce_bytes(second, "second")
+    # Kernel field: optional compression, then optional appended DTB
+    # (stock Image.*-dtb pattern).  Everything downstream -- header
+    # kernel_size, the AOSP id hash and the section layout -- operates
+    # on this final stored form.
+    compress = _normalize_compress(compress)
+    dtb_b = _coerce_bytes(append_dtb, "append_dtb") if append_dtb else b""
+    kernel_b = compress_kernel(kernel_b, compress) + dtb_b
     for label, blob in (("kernel", kernel_b), ("ramdisk", ramdisk_b),
                         ("second", second_b)):
         if len(blob) > _U32_MAX:
@@ -333,7 +415,8 @@ def main(argv=None):
         description="Build Android boot image v0 (stock taimen layout). "
                     "Host-side only; never flash the result automatically.")
     parser.add_argument("--kernel", required=True,
-                        help="kernel blob file (shim+DTB already concatenated)")
+                        help="kernel blob file (combine with --compress / "
+                             "--append-dtb rather than pre-concatenating)")
     parser.add_argument("--ramdisk", required=True,
                         help="ramdisk file")
     parser.add_argument("--second", default=None,
@@ -373,12 +456,22 @@ def main(argv=None):
     parser.add_argument("--no-sha1-id", action="store_true",
                         help="write an all-zero id field instead of the "
                              "AOSP SHA-1 id")
+    parser.add_argument("--compress", choices=SUPPORTED_COMPRESSIONS,
+                        default="none",
+                        help="kernel-field compression (default: none; "
+                             "gzip is deterministic mtime=0 level 9, lz4 "
+                             "needs the optional lz4 python module)")
+    parser.add_argument("--append-dtb", dest="append_dtb", default=None,
+                        help="DTB file appended after the (compressed) "
+                             "kernel stream, Image.*-dtb style")
     args = parser.parse_args(argv)
 
     try:
         kernel_b = Path(args.kernel).read_bytes()
         ramdisk_b = Path(args.ramdisk).read_bytes()
         second_b = Path(args.second).read_bytes() if args.second else b""
+        dtb_b = Path(args.append_dtb).read_bytes() \
+            if args.append_dtb else None
         data = build_bootimg(
             kernel_b, ramdisk_b, second_b,
             page_size=args.page_size,
@@ -392,12 +485,14 @@ def main(argv=None):
             name=args.name,
             pad_to=args.pad_to,
             compute_id=not args.no_sha1_id,
+            compress=args.compress,
+            append_dtb=dtb_b,
         )
         out_path = Path(args.out)
         if out_path.parent and not out_path.parent.exists():
             out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_bytes(data)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, ImportError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0

@@ -29,13 +29,35 @@ OBJS = entry.o shim_main.o uart.o
 
 .PHONY: all clean
 
-all: shim.elf shim.bin
+all: shim.elf shim.bin shim-image.bin
 
 shim.elf: $(OBJS) shim.ld
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS)
 
 shim.bin: shim.elf
 	$(OBJCOPY) -O binary shim.elf shim.bin
+
+# ABL payload variant: 64-byte ARM64 Linux Image header (image_header.S:
+# branch to _start at +64, "ARM\x64" magic at +56) prepended to the flat
+# shim.bin.  shim.bin/shim.elf themselves are unchanged for the QEMU
+# harness, which enters _start at +0; the ABL image is entered at +0 and
+# branches to the shim code at +64 with x0 (DTB) preserved.  Note the cat
+# shifts shim code by +64 from its SHIM_BASE link addresses: entry.S's
+# absolute `ldr =stack_top` is then 64 bytes below the true stack top
+# (still inside the 64 KiB .stack, 16-byte alignment preserved), and C
+# data references are PC-relative, so the shift is benign.  No
+# shim-image.elf: ABL consumes the flat decompressed image, and a linked
+# ELF would need a separate entry/script variant; shim.elf stays the
+# QEMU-loadable form.
+image_header.o: image_header.S Makefile
+	$(CC) $(CFLAGS) -c -o $@ image_header.S
+
+image_header.bin: image_header.o
+	$(OBJCOPY) -O binary $< $@
+	@test $$(wc -c < $@) -eq 64 || { echo "error: image_header.bin must be exactly 64 bytes" >&2; exit 1; }
+
+shim-image.bin: image_header.bin shim.bin
+	cat image_header.bin shim.bin > $@
 
 entry.o: entry.S Makefile
 	$(CC) $(CFLAGS) -c -o $@ entry.S
@@ -47,4 +69,4 @@ uart.o: uart.c uart.h Makefile
 	$(CC) $(CFLAGS) -c -o $@ uart.c
 
 clean:
-	rm -f shim.elf shim.bin $(OBJS)
+	rm -f shim.elf shim.bin shim-image.bin image_header.bin image_header.o $(OBJS)
