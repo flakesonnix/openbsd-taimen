@@ -1,0 +1,152 @@
+# TAIMEN -- OpenBSD/arm64 kernel config for Google Pixel 2 XL (taimen,
+# Qualcomm MSM8998), stage-1.
+#
+# Purpose:
+#   First-light kernel for real taimen hardware (booted via the boot
+#   shim's FDT entry: x0=esym, x1=0, x2=DTB; serial console on BLSP2
+#   UART1 via the in-tree qcuartdm driver, kernel/qcuartdm.c) and, from
+#   the same binary, host-side regression boots on QEMU `virt` (PL011
+#   console via pluart, ECAM PCI via pciecam, virtio devices).  Stage-1
+#   success: reproducible serial autoconf log to a root-device prompt
+#   (`config bsd swap generic`: no default rd root yet).
+#
+# Provenance: RAMDISK-style standalone config (no include of
+#   "../../../conf/GENERIC") trimmed from the OpenBSD 8.0 arm64
+#   RAMDISK/GENERIC configs (cdn sys.tar.gz SHA256 964b1aed...aaf).
+#   Option/device lines are copied verbatim from those files except
+#   DDB (from sys/conf/GENERIC, pulled in by GENERIC's include) and
+#   the NEW qcuartdm line below.  KERNEL_BASE_* are verbatim GENERIC
+#   and must not change (locore 64 MiB block / shim load contract).
+#
+# Stage-1 limits (deliberately absent -- see TODO):
+#   - No GCC clocks/resets, no TLMM pinmux/GPIO driver: pins and the
+#     UARTDM clock/baud are assumed as left by ABL firmware
+#     (qcuartdm.c never touches baud dividers; see its header).
+#   - No GLINK-RPM/rpmcc/rpmpd or RPM/SPMI regulators: no rails yet.
+#   - No QUPv2 I2C/SPI, no UFSHCI glue (clocks/PHY/ICE), no DWC3/xHCI
+#     USB host (qcdwusb/xhci trimmed), no SMMU claim, no DRM/display,
+#     no ACPI stack (FDT-only), no PCI Ethernet/WiFi drivers.
+#   - qcuartdm is v0 polled early console only (no tty/IRQ/DMA yet).
+#
+# Stage-2 TODO (in expected order):
+#   1. files.fdt entry for qcuartdm + arm64 consinit() hook calling
+#      qcuartdm_init_cons(); then tty wedge, RX/TX IRQs, DMA/BAM.
+#   2. GCC (qcom,gcc-msm8998) minimal UART clock; MSM8998 TLMM
+#      (qcgpio) + PM8998 GPIO npins; validate qcspmi v5 layout and
+#      qcpmic PM8998 type handling on hardware.
+#   3. GLINK-RPM + rpmcc/rpmpd + regulators (critical path: rails
+#      gate UFS/USB), QUPv2 I2C/SPI, SMMU (arm,smmu-v2).
+#   4. Rootfs path: UFSHCI + QMP-UFS-PHY (+ICE decision) and/or
+#      DWC3 host + QUSB2/QMP PHYs; USB networking shell.
+#   5. Kryo280 cpu.c entries/errata, PSCI SMP (all 8 cores),
+#      WCN3990 WiFi/BT, display/touch/audio (re-add DRM stack).
+#   6. Optional: ACPI stack if a QEMU virt UEFI test channel needs
+#      it; embedded miniroot build if rd0 should become default root.
+
+machine		arm64
+maxusers	4
+
+option		PCIVERBOSE
+option		SMALL_KERNEL
+option		NO_PROPOLICE
+option		BOOT_CONFIG
+option		SOCKET_SPLICE
+
+option		RAMDISK_HOOKS
+option		MINIROOTSIZE=24576
+
+option		FFS
+option		FFS2
+option		MSDOSFS
+option		INET6
+option		EXT2FS
+option		NFSCLIENT
+option		CD9660
+option		UDF
+option		CRYPTO
+
+makeoptions	KERNEL_BASE_PHYS="0x00200000"
+makeoptions	KERNEL_BASE_VIRT="0xffffff8000200000"
+
+# Stage-1: GENERIC-style swap generic (RAMDISK defaults to rd0a root).
+config		bsd	swap generic
+
+# The main bus device
+mainbus0	at root
+softraid0	at root
+cpu0		at mainbus?
+efi0		at mainbus?
+smbios0		at efi?
+simplebus*	at fdt?
+
+scsibus*	at scsi?
+sd*		at scsibus?
+st*		at scsibus?
+cd*		at scsibus?
+ch*		at scsibus?
+uk*		at scsibus?
+
+# Interrupt controllers and timer (early, before other FDT devices)
+ampintc*	at fdt? early 1
+ampintcmsi*	at fdt? early 1
+agintc*		at fdt? early 1
+agintcmsi*	at fdt? early 1
+agtimer*	at fdt?
+
+# PCI host bridges (QEMU virt ECAM; generic FDT PCI)
+pciecam*	at fdt?
+pci*		at pciecam?
+
+# NS16550 compatible serial ports
+com*		at fdt?
+
+# Generic devices
+pinctrl*	at fdt? early 1
+plrtc*		at fdt?
+pluart*		at fdt?
+psci*		at fdt? early 1
+syscon*		at fdt? early 1
+
+# VirtIO (FDT/MMIO and PCI, for QEMU virt)
+virtio*		at fdt?
+virtio*		at pci?
+vio*		at virtio?
+vioblk*		at virtio?
+viornd*		at virtio?
+vioscsi*	at virtio?
+
+# Qualcomm SoCs -- MSM8998 first-light subset of RAMDISK.
+# Trimmed: GENI qcuart/qciic/qcgpio (8998 predates GENI; no
+# match), qcdwusb USB host, qcaoss/qcpas/qcpdc/qcipcc (other
+# SoCs), and the ACPI variants.  qcuartdm is NEW (below).
+qcuartdm*	at fdt?		# NEW: kernel/qcuartdm.c (needs files.fdt entry)
+qcuart*		at fdt?
+amluart*	at fdt?
+cduart*	at fdt?
+exuart*	at fdt?
+imxuart*	at fdt?
+mvuart*	at fdt?
+simplefb*	at fdt?
+wsdisplay*	at simplefb?
+qcmtx*		at fdt? early 1
+qcscm*		at fdt?
+qcsmem*		at fdt?
+qcsmptp*	at fdt?
+qcspmi*		at fdt?
+qctsens*	at fdt?
+qcpmic*		at qcspmi?
+qcpmicgpio*	at qcpmic?
+qcpon*		at qcpmic?
+qcpwm*		at qcpmic?
+qcrng*		at fdt?
+qcrtc*		at qcpmic?
+qcsdam*		at qcpmic?
+
+# PCI bridges behind a host bridge
+ppb*		at pci?			# PCI-PCI bridges
+pci*		at ppb?
+
+# Pseudo-devices (stage-1 subset of RAMDISK)
+pseudo-device	loop 1
+pseudo-device	rd 1
+pseudo-device	bio 1

@@ -155,6 +155,26 @@ Six targeted workstreams, built/tested on mireo, no device contact:
 Still gated on hardware probes: ABL load/DTB PAs, entry EL in ABL,
 codec acceptance, UARTDM clock state. No unlock authorized.
 
+## Phase C.6 — native OpenBSD kernel integration (verified build)
+
+OpenBSD 8.0 arm64 VM on mireo (`tools/vm/build-openbsd-vm.sh`,
+autoinstall, serial+ssh access) builds a **TAIMEN kernel with the
+qcuartdm driver linked in**: `bsd` 15,854,296 B, SHA256
+`dae0ca5e…f25ef8`, `qcuartdm_fdt.o` present. Repo artifacts
+(`kernel/TAIMEN`, `kernel/qcuartdm.c`, `patches/0001-qcuartdm-driver.patch`)
+rebuilt end-to-end by lead after A4 config fixes (drop `DDB`, add
+`SOCKET_SPLICE`, keep consinit-probed UARTs+simplefb/wsdisplay) and the
+A6-H1 fix (attach resolves stdout-path itself; `stdout_node` is `int`,
+cast from `fdt_find_cons`'s `void*`). Patch applies clean to pristine
+8.0 (`git apply --check` verified). Early-console placement:
+`research/early-console.md` (consinit slot #9); FDT/stdout-path checker:
+`tools/check_taimen_fdt.py` (stock base DTB PASS except UART
+`disabled` — DTBO frag106 enables it); review: `research/c6-review.md`.
+
+Not yet done: TAIMEN bsd boot-tested on QEMU virt (pluart path) or
+taimen (needs probe/unlock decision); tty wedge for UARTDM;
+GCC/TLMM clocks (UART clock still assumed firmware-on).
+
 ## Phase C.3 implementation status (15-agent parallel build, verified)
 
 Host prototype built with `aarch64-none-elf-` GCC (nixpkgs

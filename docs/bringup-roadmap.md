@@ -46,6 +46,11 @@ owner consent (unlock wipes userdata). See README safety rules + `docs/debugging
   PASS, UARTDM kernel driver v0 (`kernel/qcuartdm.c`, uncompiled vs tree),
   QEMU regression 5/5. Hardware test plan: `docs/hardware-test-plan.md`
   (probe-gated on explicit unlock decision; Phase D still deferred).
+- ✅ Phase C.6 native kernel integration: OpenBSD 8.0 VM on mireo builds
+  TAIMEN kernel (`bsd` 15.85 MB, SHA256 `dae0ca5e…`) with `qcuartdm`
+  linked (early console via consinit hook, patch applies to pristine
+  8.0). Next: boot TAIMEN bsd in QEMU virt via shim, then hardware
+  probes after explicit unlock decision. See `docs/boot-shim.md` C.6.
 - Phone: Developer options + USB debugging on, authorize workstation.
 - `adb devices -l`, then read-only collection per `docs/debugging.md` Phase C
   (getprops, cpuinfo/meminfo, DT compatibles/model, partitions/mounts, dmesg best-effort).
