@@ -22,6 +22,12 @@ owner consent (unlock wipes userdata). See README safety rules + `docs/debugging
   `RP1A.201005.004.A1`, bootloader `TMZ30m`, slot `_b`, locked+green —
   see `device/hardware-report.md`. Revised order: offline stock `boot.img`
   analysis (Phase E prep) **before** Phase D fastboot reboot.
+- ✅ Phase C.2 offline factory analysis done: archive SHA-256 verified,
+  stock `boot.img` = header v0 + LZ4-dtb kernel + gzip-cpio ramdisk,
+  `dtbo.img` 13 entries (idx 12), vbmeta flags 0. Shim spec updated
+  (`docs/boot-shim.md`); host parser + synthetic tests in `tools/`/`tests/`.
+  **Phase D is not needed for host-side shim development** — justified
+  only later (getvar/slot confirmation) after explicit reboot consent.
 - Phone: Developer options + USB debugging on, authorize workstation.
 - `adb devices -l`, then read-only collection per `docs/debugging.md` Phase C
   (getprops, cpuinfo/meminfo, DT compatibles/model, partitions/mounts, dmesg best-effort).

@@ -299,6 +299,68 @@ First hardware experiments (post-authorization, in order):
 3. Shim v0 → stock `bsd.rd`, FDT-only entry → `initarm` output via UARTDM
    (first-light needs minimal in-kernel UARTDM printk).
 
+## 10. Addendum — verified stock factory image (Phase C.2, offline)
+
+Supersedes §3/§9 hypotheses where they conflict. Method: downloaded
+`taimen-rp1a.201005.004.a1-factory-2f5c4987.zip`, SHA-256
+`2f5c4987a8e1c29bb2843d7f7d36721d52f2eb25a0fe4c74b3590e34a06eb44f`
+verified BEFORE extraction; ZIP integrity OK at both levels; flash
+scripts only listed, never executed; artifacts outside git, metadata only
+below (Google factory terms restrict redistribution/RE).
+
+- Outer: nested image zip 1,737,041,591 B; `bootloader-taimen-tmz30m.img`
+  37,228,544 B (matches device `TMZ30m`); radio `g8998-00034-2006052136`;
+  `android-info.txt` requires board=taimen, bootloader TMZ30m,
+  baseband g8998-00034-2006052136.
+- Inner partition sizes: `boot.img` 41,943,040, `dtbo.img` 8,388,608,
+  `vbmeta.img` 4,096, system/vendor/system_other. (Only boot/dtbo/vbmeta
+  extracted for metadata; system/vendor only inventoried.)
+- **`boot.img` header version 0** (unused field zero — so §3 "likely v1"
+  corrected): page_size 4096, header_size 1632. Addresses are
+  base-relative: kernel `0x8000`, ramdisk `0x1000000`, second `0`,
+  tags `0x100`, os_version `0x1600014a`, name empty. With DRAM base
+  `0x80000000` these read as the classic `0x80008000/0x81000000/0x80000100`
+  **[hypothesis — ABL base addition/handling VERIFY with dummy payload]**.
+- Layout (file offsets, page-aligned): header @0; kernel @4096 size
+  14,986,756; ramdisk @14,991,360 size 11,637,051; second @26,632,192
+  size 0; zero padding to 40 MiB.
+- **Kernel payload = LZ4 frame (14,594,715 B) + appended FDT (392,041 B)**
+  — i.e. `Image.lz4-dtb`. Decompressed Image 36,369,408 B, `ARM\x64` @+56,
+  text_offset `0x80000`, image_size `0x2688000`. Trailing-FDT proof:
+  LZ4 chunk-API `bytes_read`=14,594,715, remainder starts `d00dfeed`,
+  totalsize == trailing length. No v2 `dtb_addr` field (v0 header).
+- **Ramdisk = gzip → newc cpio** (22,648,832 B decompressed, clean stream).
+  Contains Android initramfs — **not** a BSD rootfs; shim strategy puts
+  OpenBSD `bsd.rd` ELF in this field instead (content is ABL-opaque).
+- Cmdline (header): `console=ttyMSM0,115200,n8 earlycon=msm_serial_dm,
+  0xc1b0000 … androidboot.dtbo_idx=12 buildvariant=user` (+hardware/swiotlb/etc).
+- **`dtbo.img`**: DT-table header v0 (BE), total_size 1,111,976 (rest
+  padding to 8 MiB partition), entry_size 32, **13 entries**, page 2048.
+  Entry 12: id `0xa90`, rev 0, size 120,390 @991,586, valid FDT — the
+  `dtbo_idx=12` selected overlay. Entries 0–5 share id `0x1bc`, 6–11
+  `0x190/0x490/0x590/0x690/0x790/0x890` (other variants/revs).
+- **`vbmeta.img`**: magic `AVB0`, libavb **1.0** (BE fields), auth block
+  320 + aux 2,816, **algorithm 1 = SHA256_RSA2048**, hash 32 / sig 256 /
+  pubkey 520, descriptors 2,248, rollback_index 0 @location 0,
+  **flags 0** (verification+hashtree enabled), release `avbtool 1.1.0`.
+  Header+blocks = 3,392 of the 4,096 B partition.
+- Parser cross-check: `tools/bootimg_info.py` (stdlib; optional lz4 pkg)
+  reproduces all figures; synthetic tests (v0/v1/v2, appended-DTB,
+  truncated/bad-magic/bad-pagesize/oversized, DTBO, vbmeta) 9/9 pass.
+
+Remaining ABL unknowns (unchanged, now sharper): final DTB PA (`tags
+0x100`+base collides with kernel @`0x8000`+base — ABL must relocate),
+decompressed-kernel PA vs ramdisk PA span overlap (`image_size
+0x2688000` from `0x80008000` would cover `0x81000000` — placement or
+relocation differs), whether ABL adds DRAM base to header addrs or uses
+BoardConfig-fixed PAs, entry EL/cache state, ramoops preservation.
+All require post-unlock dummy-payload probe; none blocks host shim dev.
+
+Host-side parser-tooling note: `shell.nix` now offers optional
+`python3Packages.lz4` for full LZ4 sniffing; without it the parser still
+reports LZ4 magic + sizes (magic-only degradation). Synthetic tests need
+only stdlib.
+
 ## Key URLs
 
 - Qualcomm/ABL: https://worthdoingbadly.com/qcomxbl/ · https://blog.inoki.cc/2021/10/18/android-bootloader-analysis-abl-1-en/ · https://blog.quarkslab.com/analysis-of-qualcomm-secure-boot-chains.html · https://www.linaro.org/blog/initial-u-boot-release-for-qualcomm-platforms/ · https://docs.qualcomm.com/doc/80-70014-4/topic/bootloader.html

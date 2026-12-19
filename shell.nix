@@ -15,7 +15,7 @@ pkgs.mkShell {
   packages = with pkgs; [
     android-tools        # adb + fastboot (read-only use only, see README)
     dtc                  # device tree compiler
-    python3
+    (python3.withPackages (ps: [ ps.lz4 ]))  # tools/bootimg_info.py LZ4 sniffing
     git
     qemu                 # qemu-system-aarch64 for early kernel bring-up trials
     # ARM64 cross toolchain for reference/bootloader experimentation.

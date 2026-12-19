@@ -47,6 +47,17 @@ Shim: save ABL DTB → ELF-load ramdisk kernel → patch DTB copy (bootargs,
 **Never hand-author the memory map.** ABL's DTB carries the correct
 taimen carveouts (tz/smem/hyp/modem/ramoops…); missing carveouts corrupt TZ RAM.
 
+## Verified stock image facts (Phase C.2, offline — `docs/boot-shim.md`)
+
+Factory `RP1A.201005.004.A1` archive checksum-verified; parse via
+`tools/bootimg_info.py`. Stock `boot.img` is **header v0**, page 4096,
+base-relative addresses (`0x8000/0x1000000/0x100`), kernel =
+**LZ4 frame + 392,041 B appended FDT** (`Image.lz4-dtb`, no separate v2
+DTB field), ramdisk = gzip newc-cpio. `dtbo.img` has 13 entries (idx 12
+selected). Stock `vbmeta` flags 0 / SHA256_RSA2048 — locked device
+verifies strictly (green). ABL load PAs/DTB scratch remain **[VERIFY]**
+via post-unlock dummy payload; shim clones the v0 header.
+
 ## AVB / unlock rules (binding)
 
 - Unlock wipes userdata (once, unavoidable). Standard unlock only.

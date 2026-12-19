@@ -2,3 +2,5 @@
 *.bin
 *.dtb
 __pycache__/
+*.zip
+__pycache__/

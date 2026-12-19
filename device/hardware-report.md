@@ -4,6 +4,15 @@ Collected 2026-12-19 via USB debugging, read-only only (commands in
 `docs/debugging.md` Phase C). No unlock/flash/reboot. USB serial, IMEI,
 Android ID, SIM IDs deliberately not collected/recorded.
 
+> **Owner note 2026-12-19:** owner reports LineageOS currently installed
+> on this Pixel 2 XL. **Discrepancy unresolved:** the device self-reports
+> stock `google/taimen:11/RP1A.201005.004.A1/6934943:user/release-keys`,
+> `flash.locked=1`, `verifiedbootstate=green`, stock 4.4.223 kernel —
+> none of which matches a LineageOS install (expects lineage fingerprint,
+> unlocked/orange). Possible explanations: reverted to stock, other
+> slot/device, or misremembered. Factory-image analysis below matches the
+> *self-reported* build regardless; clarify before any unlock decision.
+
 ## Identification (`getprop`)
 
 | Property | Value |
