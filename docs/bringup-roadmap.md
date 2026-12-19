@@ -1,0 +1,88 @@
+# Bring-up roadmap — M0…M7
+
+Binding safety gate for every phase: no unlock/flash/reboot without explicit
+owner consent (unlock wipes userdata). See README safety rules + `docs/debugging.md`.
+
+## M0 — Research ✅ (this session, pre-device)
+
+- Hardware verified from sources (not yet on device): `docs/hardware.md`.
+- Boot process understood: ABL `LinuxLoader` (EDK2 inside XBL) → Android bootimg
+  protocol; OpenBSD needs shim (`docs/boot-process.md`). 
+- Upstream OpenBSD support mapped: **MSM8998 = NO**; reusable = GICv3/timer/PSCI/
+  SPMI-skeleton/UFSHCI/DWC3-xHCI/SMMU-core (`research/upstream-openbsd.md`).
+- Linux reference inventoried: upstream SoC/PMIC dtsi + downstream wahoo
+  (msm8998-mainline `taimen/stable`, calebccff `taimen-5.10-panel`), Android
+  wahoo DT (`research/linux-references.md`). **No taimen DTS upstream.**
+- Driver matrix + this roadmap produced. Nix dev shell verified
+  (adb 1.0.41 / fastboot 37.0.0p1 / dtc 1.8.1 / python 3.14).
+
+## M1 — Device identification (needs USB connection + consent)
+
+- Phone: Developer options + USB debugging on, authorize workstation.
+- `adb devices -l`, then read-only collection per `docs/debugging.md` Phase C
+  (getprops, cpuinfo/meminfo, DT compatibles/model, partitions/mounts, dmesg best-effort).
+- Only after Android-side done + explicit reboot consent: `adb reboot bootloader`,
+  `fastboot getvar` set (product/unlocked/current-slot/versions/secure).
+- Save **sanitized** report to `device/hardware-report.md` (+ DT dump to
+  `device/device-tree/`); redact serials/IMEI/Android-ID/SIM. Document permission
+  errors; do not bypass. Verify: board variant (Verizon = no OEM unlock), `dtbo_idx`,
+  slot state, `flash.locked`, `verifiedbootstate`.
+- **Gate to M2:** actual load addresses/header fields from stock `boot.img` unpack.
+
+## M2 — Boot feasibility (design freeze before any kernel code)
+
+- Unpack stock `boot.img`/`dtbo.img` (header version, kernel/ramdisk/tags/dtbo
+  addresses, appended DTB, DTBO entries/index) — resolves `[VERIFY]` items.
+- Shim spec frozen: ELF loader for `bsd.rd` from ramdisk field, DTB copy+patch
+  (bootargs/stdout-path, memory verbatim), polled UARTDM + ramoops sink,
+  jump `x0=esym,x1=0,x2=DTB` same EL. Sizes vs 40 MiB budget **[VERIFY]**.
+- OpenBSD build host ready: OpenBSD/arm64 VM/native (QEMU `virt`), kernel-only loop.
+- Dummy-payload probe plan (does **not** touch partitions): gzipped payload +
+  appended DTB printing `x0`/cmdline/initrd bounds via polled UART — validates
+  ABL load PA/EL/cache/DTB. Requires unlocked bootloader (`fastboot boot` only).
+
+## M3 — ARM64 bring-up / first light
+
+- Shim v0 → stock `bsd.rd`, FDT-only entry → `initarm` output.
+- Console: cereal debug cable @115200n8 (BLSP2 UART1) primary; minimal in-kernel
+  UARTDM printk/driver replaces shim-polled output. (No test pads, no SuzyQ.)
+- CPU/GICv3/timer/PSCI-SMP probe; Kryo280 entries in `cpu.c`; SCM/SMEM/SPMI/PON smoke test.
+- Success = reproducible serial log. Display/touch/WLAN explicitly later.
+
+## M4 — Basic hardware
+
+- GPIO (TLMM + pm8998), GCC clocks (minimal UART/USB/UFS first), then
+  **GLINK-RPM + rpmpd/rpmcc + regulators** (critical path — no rails without it).
+- PMIC children: RTC, temp-alarm/VADC, PMIC GPIO. QUPv2 I2C/SPI+BAM.
+- USB host (DWC3 + QUSB2/QMP PHYs + rails) → USB-Ethernet shell / install media.
+- UFS (UFSHCI + QMP-UFS-PHY + rails; ICE scope decision) → rootfs path.
+- SMMU claim (`arm,smmu-v2`) + quirks validation.
+
+## M5 — Usable system
+
+- Root filesystem (UFS or USB), multi-core (PSCI CPU_ON all 8), networking
+  (USB Ethernet first), basic utilities, watchdog/reset hygiene.
+- Dev loop via `fastboot boot` (never flash firmware partitions; stock slot fallback).
+
+## M6 — Smartphone hardware
+
+- Display: MDSS/DPU/DSI/DSC + panel sw43402/sw49408 (DCS vs WLED backlight).
+- Touch: STM-FTM4 (I2C) **and** LG-SW49408 (SPI) by board rev.
+- WLAN/BT: WCN3990 (SNOC ath10k-class + HCI-UART) — large; after USB networking.
+- Audio: ADSP remoteproc + LPASS/QDSP6 + WCD934x/TAS2557. Battery: PMI8998
+  charger + FG (JEITA) + SMB138x. GPU Adreno 540 as separate follow-up.
+
+## M7 — Upstream preparation
+
+- Native OpenBSD drivers only (no copied Linux code), OpenBSD style, man pages.
+- Regression/boot tests, `config` integration (`GENERIC` additions), docs freeze
+  re-verifying match strings against `cvsweb.openbsd.org`.
+- Patch queue in `patches/` kept bisectable; submit per-subsystem.
+
+## Risks tracked across milestones
+
+Wipe-on-unlock (once); brick via relock-with-custom / firmware-partition flash /
+critical-unlock / ARB downgrade / slot mismatch; ABL unknowns (load PAs, header
+handling, ramoops preservation, retail UART clock/pin liveness, hyp/PSCI for
+OpenBSD); `bsd.rd` vs 40 MiB budget; touch/panel rev variance; pmOS clock fragility
+(`clk_ignore_unused`) foreshadowing GCC/RPM work.
