@@ -1,0 +1,99 @@
+QCDWUSB DWC3 wrapper compatible for taimen (OpenBSD 8.0 arm64)
+==================================================================
+Base: OpenBSD 8.0 sys.tar.gz from
+  https://cdn.openbsd.org/pub/OpenBSD/8.0/sys.tar.gz
+  SHA256(sys.tar.gz) = 964b1aed7839b86f4e010a0fdd03dcd409e6f569e69fe85f95e5fceb740c2aaf
+Verified against pristine 8.0 sys/dev/fdt/qcdwusb.c (qcdwusb_match
+at lines 47-53, single match at line 52), sys/dev/fdt/files.fdt
+lines 743-745 (`device qcdwusb: fdt' + attach + file already
+present) and sys/arch/arm64/conf/GENERIC line 359
+(`qcdwusb* at fdt?' already present).  Hence one hunk in
+qcdwusb.c only; no files.fdt or GENERIC change is needed.
+
+Problem (research/network-plan.md lines 104-115,
+research/taimen-dtb.md:149, research/usb-host-plan.md:33): the
+stock taimen DT wrapper /soc/ssusb@a800000 carries only the
+compatible "qcom,dwc-usb3-msm", with child dwc3@a800000 carrying
+"snps,dwc3" (matched by xhci_fdt).  OpenBSD simplebus
+(sys/arch/arm64/dev/simplebus.c simplebus_attach_node(),
+lines 183-261) offers each direct child of /soc to matching
+drivers via config_found_sm() and does not recurse into an
+unmatched node, so the snps,dwc3 child is never reached.
+qcdwusb is exactly the wrapper driver that would descend to it
+(qcdwusb_attach(), lines 61-65: power_domain_enable() +
+clock_enable_all() + reset_deassert_all() + simplebus_attach()),
+but qcdwusb_match() matched only "qcom,dwc3" -- so on stock DT
+nothing attaches at the wrapper at all.
+
+Fix: extend qcdwusb_match() to also accept
+"qcom,dwc-usb3-msm", retaining "qcom,dwc3".  OF_is_compatible()
+matches any string in the node's compatible list, so existing
+upstream-DT ("qcom,dwc3") nodes are unaffected.
+
+Choice -- kernel match preferred over a shim DT rewrite
+(assessed for this task):
+  * Kernel match (this patch): two-line change in the match
+    function only; works for whatever DT/boot path supplies the
+    stock wrapper (ABL DT via shim, direct kernel boot, future
+    DTs); follows the multi-compatible match pattern used by
+    other OpenBSD FDT drivers; harmless if a shim also adds
+    "qcom,dwc3" later (any-match semantics).
+  * Shim-side rewrite (add "qcom,dwc3" to the ssusb@a800000
+    compatible list): rejected as the sole NET0 fix today.
+    boot/shim_main.c lines 299-313 currently only overwrites
+    /chosen/bootargs in place, and only if the new string fits;
+    there is no FDT property insert/resize machinery.
+    Lengthening a compatible stringlist means shifting the
+    FDT struct block and updating size_struct/totalsize -- new
+    structural FDT-editing code and risk, for something a
+    two-line kernel match fixes.  A shim-only fix also leaves
+    any non-shim boot path broken.  If the larger planned shim
+    rewrite of clock/reset/PHY IDs etc.
+    (research/usb-host-plan.md lines 253-286) later lands with
+    FDT-rebuild machinery, a compat rewrite there becomes
+    redundant but harmless; NET0 must not depend on it.
+  * Making generic simplebus recurse into unmatched nodes:
+    also rejected -- far larger blast radius on every platform,
+    and it would bypass the wrapper clock/power/reset enable
+    step that qcdwusb_attach() exists to perform first.
+
+Scope: match chain only.  This patch does not provide GCC
+clocks/GDSC/resets, QUSB2/QMP PHYs, or UTMI-as-PIPE reselection
+(later milestones; research/network-plan.md section 3.2-3.3).
+Until those providers exist the enable calls in
+qcdwusb_attach() are no-ops on the stock downstream clock/reset
+IDs, and NET0 still relies on the ABL-left-running assumption
+documented there.  Only the taimen stock string is added here;
+adding the upstream-Linux name "qcom,msm8998-dwc3" is a possible
+follow-up if an upstream-style DT is ever used, not needed for
+the stock taimen DT.
+
+Apply from the src root that contains sys/ with:  git apply -p1
+(or patch -p1).  One hunk: sys/dev/fdt/qcdwusb.c qcdwusb_match().
+
+Verified at generation (2026-12-20): `git apply --check -p1'
+passes against a pristine 8.0 mini-tree (sys/dev/fdt/qcdwusb.c
+extracted from the sys.tar.gz above, SHA256 of qcdwusb.c =
+696bd524fe389199c8b9a8974c76b946d3a2e470ceaa45c757af5a3fe3796b6b),
+and after applying, the patched file differs from pristine by
+exactly that one match hunk (2 insertions, 1 deletion).
+NOT tree-compiled and NOT device-tested in this task (no
+OpenBSD VM / no hardware per task scope); the first real test
+is the lead VM build plus NET0 on hardware.
+
+==================================================================
+
+diff --git a/sys/dev/fdt/qcdwusb.c b/sys/dev/fdt/qcdwusb.c
+index 2ad99f6..1111514 100644
+--- a/sys/dev/fdt/qcdwusb.c
++++ b/sys/dev/fdt/qcdwusb.c
+@@ -49,7 +49,8 @@ qcdwusb_match(struct device *parent, void *match, void *aux)
+ {
+ 	struct fdt_attach_args *faa = aux;
+ 
+-	return OF_is_compatible(faa->fa_node, "qcom,dwc3");
++	return (OF_is_compatible(faa->fa_node, "qcom,dwc3") ||
++	    OF_is_compatible(faa->fa_node, "qcom,dwc-usb3-msm"));
+ }
+ 
+ void

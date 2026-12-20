@@ -1,6 +1,9 @@
-/* Freestanding AArch64 boot shim: validate FDT, patch /chosen/bootargs,
- * load uncompressed OpenBSD bsd ELF from ramdisk payload, clean D-caches,
- * jump to e_entry with x0=esym, x1=0, x2=dtb_pa.  No libc/allocation. */
+/* Freestanding AArch64 boot shim: validate FDT, patch /chosen/bootargs
+ * (and stdout-path on the DTB copy in VA-tagged mode), load
+ * uncompressed OpenBSD bsd ELF from ramdisk payload, clean D-caches,
+ * jump to e_entry with x0=esym, x1=0, x2=dtb_pa (the scratch copy in
+ * VA-tagged mode, the original DTB in physical mode).
+ * No libc/allocation. */
 #include "uart.h"
 #define FDT_MAGIC     0xd00dfeedu
 #define FDT_BEGIN_NODE 1u
@@ -60,6 +63,16 @@ static void shim_memcpy(void *dst, const void *src, unsigned long n) {
 	volatile const unsigned char *s = (volatile const unsigned char *)src;
 	while (n--)
 		*d++ = *s++;
+}
+/* Backward copy for overlapping ranges where dst > src. */
+static void shim_memcpy_backward(void *dst, const void *src,
+				 unsigned long n) {
+	volatile unsigned char *d = (volatile unsigned char *)dst;
+	volatile const unsigned char *s = (volatile const unsigned char *)src;
+	while (n > 0) {
+		n--;
+		d[n] = s[n];
+	}
 }
 static void shim_memset(void *dst, int c, unsigned long n) {
 	volatile unsigned char *d = (volatile unsigned char *)dst;
@@ -131,14 +144,15 @@ void shim_main(unsigned long dtb_pa)
 	 * kernel path, skipped by process_kernel_args); a Linux console=
 	 * string would be misparsed. "bsd" alone is the minimal value. */
 	static const char bootargs_new[] = "bsd";
+	static const char stdout_path_new[] = "serial0";
 	unsigned char *dtb;
 	unsigned long totalsize, version;
 	unsigned long off_struct, off_strings, size_struct, size_strings;
 	unsigned long struct_end_rel, strings_end_rel;
 	unsigned long pos, initrd_start = 0, initrd_end = 0;
-	unsigned char *bootargs_val = 0;
-	unsigned long bootargs_len = 0;
-	int have_start = 0, have_end = 0, have_bootargs = 0;
+	unsigned char *bootargs_val = 0, *stdout_val = 0;
+	unsigned long bootargs_len = 0, stdout_len = 0;
+	int have_start = 0, have_end = 0, have_bootargs = 0, have_stdout = 0;
 	int depth = -1, chosen_depth = -1, in_chosen = 0;
 	unsigned long i;
 
@@ -258,6 +272,11 @@ void shim_main(unsigned long dtb_pa)
 					bootargs_val = (unsigned char *)val;
 					bootargs_len = len;
 					have_bootargs = 1;
+				} else if (str_eq(pname, "stdout-path") &&
+					   !have_stdout) {
+					stdout_val = (unsigned char *)val;
+					stdout_len = len;
+					have_stdout = 1;
 				}
 			}
 			pos += align_up(len, 4);
@@ -296,23 +315,14 @@ walker_done:
 		uart_puts("shim: bootargs: (none)\r\n");
 	}
 
-	/* ---- 3. Patch bootargs in place, only if the new string fits ---- */
-	if (have_bootargs) {
-		if (bootargs_len >= sizeof(bootargs_new)) {
-			shim_memcpy(bootargs_val, bootargs_new,
-				    sizeof(bootargs_new));
-			if (bootargs_len > sizeof(bootargs_new))
-				shim_memset(bootargs_val + sizeof(bootargs_new),
-					    0,
-					    bootargs_len - sizeof(bootargs_new));
-			uart_puts("shim: bootargs overwritten in place\r\n");
-		} else {
-			uart_puts("shim: WARNING: bootargs too short, "
-				  "keeping original\r\n");
-		}
-	}
+	/*
+	 * bootargs/stdout-path patches are deferred to step 3, once
+	 * VA-tagged mode is known from e_entry: they then apply to the
+	 * DTB scratch copy (VA mode) or to the original DTB in place
+	 * (physical mode, unchanged QEMU-verified behavior).
+	 */
 
-	/* ---- 4. Parse ELF64 LE at initrd_start; validate all PT_LOADs ---- */
+	/* ---- 3. Parse ELF64 LE at initrd_start; validate all PT_LOADs ---- */
 	{
 		unsigned char *elf = (unsigned char *)initrd_start;
 		unsigned long initrd_size = initrd_end - initrd_start;
@@ -342,13 +352,106 @@ walker_done:
 		    phnum > (initrd_size - phoff) / phentsize)
 			die("ELF program headers out of ramdisk");
 
+		/*
+		 * Effective DTB handed to the kernel. VA-tagged mode:
+		 * copy the whole FDT to a scratch buffer right after
+		 * the ramdisk source (initrd_end, 8-aligned) and pass
+		 * the copy PA in x2, so the ELF load block and kernel
+		 * pmap_steal can never clobber the FDT we hand over
+		 * (and the ABL DTB itself is left untouched). Physical
+		 * mode: keep the original DTB PA and patch in place,
+		 * exactly as before (QEMU fixtures byte-identical).
+		 * The copy is made before Pass 1 so block_base below
+		 * can be placed past scratch_end as well.
+		 */
+		unsigned long kernel_dtb_pa = dtb_pa;
+		unsigned long kernel_dtb_end = dtb_end;
+
+		if ((entry >> 48) != 0) {
+			unsigned long scratch = align_up(initrd_end, 8);
+
+			if (scratch < initrd_end ||
+			    totalsize > ~0ul - scratch)
+				die("DTB scratch address wraps");
+			if (scratch > dtb_pa &&
+			    ranges_overlap(scratch, scratch + totalsize,
+					   dtb_pa, dtb_end))
+				shim_memcpy_backward((void *)scratch, dtb,
+						     totalsize);
+			else
+				shim_memcpy((void *)scratch, dtb, totalsize);
+			kernel_dtb_pa = scratch;
+			kernel_dtb_end = scratch + totalsize;
+			phex("shim: DTB copied to scratch=0x", scratch);
+			uart_puts("\r\n");
+			/*
+			 * stdout-path patch, in the copy only: set the
+			 * short "serial0" alias if the existing prop
+			 * value has room (incl. NUL); else leave it.
+			 * linux,initrd-start/end are deliberately left
+			 * verbatim in the copy -- stripping them would
+			 * mean zeroing shared strings-block names, and
+			 * the OpenBSD kernel ignores them.
+			 */
+			if (have_stdout) {
+				unsigned char *sp =
+					(unsigned char *)kernel_dtb_pa +
+					(stdout_val - dtb);
+
+				if (stdout_len >= sizeof(stdout_path_new)) {
+					shim_memcpy(sp, stdout_path_new,
+						    sizeof(stdout_path_new));
+					if (stdout_len >
+					    sizeof(stdout_path_new))
+						shim_memset(sp +
+						    sizeof(stdout_path_new), 0,
+						    stdout_len -
+						    sizeof(stdout_path_new));
+					uart_puts("shim: stdout-path "
+						  "overwritten in copy\r\n");
+				} else {
+					uart_puts("shim: WARNING: "
+						  "stdout-path too short, "
+						  "keeping original\r\n");
+				}
+			}
+		}
+
+		/* Patch bootargs on the effective DTB (copy in VA mode,
+		 * original in physical mode), only if the new string fits. */
+		if (have_bootargs) {
+			unsigned char *bp =
+				(unsigned char *)kernel_dtb_pa +
+				(bootargs_val - dtb);
+
+			if (bootargs_len >= sizeof(bootargs_new)) {
+				shim_memcpy(bp, bootargs_new,
+					    sizeof(bootargs_new));
+				if (bootargs_len > sizeof(bootargs_new))
+					shim_memset(bp + sizeof(bootargs_new),
+						    0,
+						    bootargs_len -
+						    sizeof(bootargs_new));
+				uart_puts("shim: bootargs overwritten "
+					  "in place\r\n");
+			} else {
+				uart_puts("shim: WARNING: bootargs too short, "
+					  "keeping original\r\n");
+			}
+		}
+
 		/* VA-tagged (OpenBSD) ELF: choose 2MiB-aligned 64MiB load
-		 * block after ramdisk source AND after DTB (FDT must stay
-		 * outside the block; kernel pmap_steal would zero it). */
+		 * block after ramdisk source, original DTB AND DTB copy
+		 * (FDT must stay outside the block; kernel pmap_steal
+		 * would zero it). */
 		unsigned long block_base = 0;
 		if ((entry >> 48) != 0) {
-			unsigned long hi_end = initrd_end > dtb_end ?
-				initrd_end : dtb_end;
+			unsigned long hi_end = initrd_end;
+
+			if (dtb_end > hi_end)
+				hi_end = dtb_end;
+			if (kernel_dtb_end > hi_end)
+				hi_end = kernel_dtb_end;
 			block_base = align_up(hi_end + 0x100000ul, 0x200000ul);
 			phex("shim: VA-tagged ELF block_base=0x", block_base);
 			uart_puts("\r\n");
@@ -385,6 +488,10 @@ walker_done:
 			src1 = src0 + p_filesz;
 			if (ranges_overlap(dest0, dest1, dtb_pa, dtb_end))
 				die_overlap("segment destination vs DTB");
+			if (kernel_dtb_pa != dtb_pa &&
+			    ranges_overlap(dest0, dest1, kernel_dtb_pa,
+					   kernel_dtb_end))
+				die_overlap("segment destination vs DTB copy");
 			/* Dest may sit in ramdisk only past this segment's
 			 * own source end, and must not hit a later source. */
 			if (ranges_overlap(dest0, dest1,
@@ -481,7 +588,7 @@ walker_done:
 					clean_dcache(dst, dst + p_memsz);
 				}
 			}
-			clean_dcache(dtb_pa, dtb_end);
+			clean_dcache(kernel_dtb_pa, kernel_dtb_end);
 			__asm__ volatile("dsb sy" ::: "memory");
 			__asm__ volatile("ic ialluis" ::: "memory");
 			__asm__ volatile("dsb sy" ::: "memory");
@@ -500,9 +607,11 @@ walker_done:
 			uart_puts("shim: jumping to kernel\r\n");
 
 			/*
-			 * x0=esym, x1=0, x2=dtb_pa, branch to entry at
-			 * current EL.  Load entry via pointer first so
-			 * the arg moves cannot clobber the operands.
+			 * x0=esym, x1=0, x2=kernel_dtb_pa (scratch copy
+			 * in VA mode, original in physical mode), branch
+			 * to entry at current EL.  Load entry via
+			 * pointer first so the arg moves cannot clobber
+			 * the operands.
 			 */
 			{
 				unsigned long entry_pa =
@@ -517,7 +626,7 @@ walker_done:
 					"mov x30, xzr\n\t"
 					"br x9\n"
 					:: "r"(&entry_pa), "r"(esym),
-					   "r"(dtb_pa)
+					   "r"(kernel_dtb_pa)
 					: "x0", "x1", "x2", "x9", "x29", "x30",
 					  "memory");
 			}

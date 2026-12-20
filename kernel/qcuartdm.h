@@ -22,18 +22,23 @@
 #define _QCUARTDM_H_
 
 /*
- * External interface only.  The register definitions, softc and
- * console glue that used to live here are folded into qcuartdm.c
- * so that the OpenBSD tree patch (patches/0001-qcuartdm-driver.patch)
- * adds a single self-contained file, sys/dev/fdt/qcuartdm_fdt.c,
- * with no separate header in the tree (cf. amluart.c, which keeps
- * its softc in the .c file).  Do not re-add the register defines
- * here; they would drift from the folded copy.
+ * External interface only.  The register definitions (including
+ * the SR/MISR/ISR and IMR/CSR read/write overlays), softc, tty
+ * wedge and console glue that used to live here are folded into
+ * qcuartdm.c so that the OpenBSD tree patch
+ * (patches/0001-qcuartdm-driver.patch) adds a single
+ * self-contained file, sys/dev/fdt/qcuartdm_fdt.c, with no
+ * separate header in the tree (cf. amluart.c, which keeps its
+ * softc in the .c file).  Do not re-add the register defines
+ * here; they would drift from the folded copy in qcuartdm.c.
  *
  * machdep.c declares qcuartdm_init_cons() locally, exactly as it
  * declares qcuart_init_cons() in OpenBSD 8.0, so this header is
  * not needed by the tree at all.  It is kept in this repository
  * only so out-of-tree consumers have the prototype in one place.
+ * The tty wedge (open/close/read/write/ioctl/stop/tty via
+ * cdev_tty_init, qcuartdm_intr at IPL_TTY) is likewise internal
+ * to qcuartdm.c and needs no declaration here.
  */
 void	qcuartdm_init_cons(void);
 

@@ -119,6 +119,8 @@ vioscsi*	at virtio?
 # Trimmed: GENI qcuart/qciic/qcgpio (8998 predates GENI; no
 # match), qcdwusb USB host, qcaoss/qcpas/qcpdc/qcipcc (other
 # SoCs), and the ACPI variants.  qcuartdm is NEW (below).
+qc8998gcc*	at fdt? early 1
+qc8998tlmm*	at fdt? early 1
 qcuartdm*	at fdt?		# NEW: kernel/qcuartdm.c (needs files.fdt entry)
 qcuart*		at fdt?
 amluart*	at fdt?

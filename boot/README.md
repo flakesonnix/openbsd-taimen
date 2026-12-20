@@ -32,6 +32,39 @@ with `x0=esym` (8-aligned end of highest PT_LOAD destination), `x1=0`,
 `x2=dtb_pa`, DAIF set (`daifset #0xf`), `x29=x30=0`. On any error it
 prints `ERROR:`/`OVERLAP:` and spins in `wfi` (never returns).
 
+## TAIMENRD kernel drivers (C.9) — after the jump, the kernel owns the hardware
+
+The shim stays a loader only: it loads the ramdisk-field ELF
+(TAIMENRD `bsd.rd.taimen`) and branches to it; it does no clock or
+pinmux setup, and its `boot/uart.c` prints are pre-kernel `shim:`
+lines only. The TAIMENRD kernel (`kernel/TAIMENRD`:
+`config bsd root on rd0a swap on rd0b`) then brings up the MSM8998
+clock/pin/UART stack this project adds:
+
+| Kernel driver (`kernel/TAIMEN{,RD}` config line) | Role after shim handoff |
+|---|---|
+| `qc8998gcc* at fdt? early 1` | MSM8998 GCC clock provider (enable-only v0: BLSP UART branches/AHB + UART rate cache; no resets/GDSC/RCG programming yet) — first consumer is qcuartdm. |
+| `qc8998tlmm* at fdt? early 1` | TLMM gpio/pinctrl provider (v0: gpio + `blsp_uart8_a` pinctrl) — pins for UART1. |
+| `qcuartdm* at fdt?` | BLSP2 UART1 console at `0xc1b0000` + C.9 `DV_TTY` tty wedge; takes over from the shim's polled UARTDM TX once it attaches. |
+
+Providers are `early 1` and listed before `qcuartdm*` so clock/pins
+attach before the UART consumer on real hardware. QEMU `virt` has no
+GCC/TLMM/UARTDM DT nodes, so all three skip cleanly there and
+`pluart` stays console — that is the boot
+`tests/run_taimenrd_boot.sh` validates (`OpenBSD 8.0 (TAIMEN…` banner,
+`root on rd0a`, installer welcome; see QEMU harness below).
+
+C.9 driver renames, shim targets unchanged: draft names
+`qcgcc8998`/`qctlmm8998` were renamed to `qc8998gcc`/`qc8998tlmm`
+in `kernel/*.c`, both configs, and the 0002/0003 patch hunks (the
+patch *filenames* `0002-qcgcc8998.patch`/`0003-qctlmm8998.patch`
+still carry the old names — see Troubleshooting for why digit-final
+names break config(8)). The shim Makefile targets are unchanged —
+`all`, `shim.elf`, `shim.bin`, `image_header.bin`, `shim-image.bin`,
+`clean`, same roles: harness still loads `shim.elf`, ABL still loads
+`shim-image.bin`, and TAIMENRD adds no new shim target (it is the
+ramdisk-field payload, not a shim variant).
+
 ## Source files
 
 | File | Role |
@@ -91,6 +124,41 @@ ssh mireo 'cd ~/taimen-c3/repo && nix shell nixpkgs#gnumake \
 otherwise). `make -C boot` with no vars builds all three artifacts at
 the defaults. Always `make clean` when switching variants — objects
 are not rebuilt on flag-only changes.
+
+## TAIMENRD boot.img on mireo (device build)
+
+QEMU (below) loads `shim.elf` directly; ABL instead consumes a
+boot.img whose kernel field is the device `shim-image.bin` and whose
+ramdisk field is the TAIMENRD ELF. On mireo, in `~/taimen-c3/repo`,
+after the device build above (`make clean` first — never reuse
+harness objects):
+
+```sh
+python3 tools/mkbootimg_v0.py \
+    --kernel boot/shim-image.bin \
+    --ramdisk "$HOME/taimen-c3/bsd.rd.taimen" \
+    --append-dtb "$HOME/taimen-c3/taimen.dtb" \
+    --compress gzip --pad-to 41943040 \
+    --out "$HOME/taimen-c3/boot-taimenrd.img"
+python3 tools/bootimg_info.py "$HOME/taimen-c3/boot-taimenrd.img"  # v0, page 4096, appended DTB, 41943040 B
+```
+
+Final artifact: **`mireo:~/taimen-c3/boot-taimenrd.img`**
+(`--pad-to 41943040` = stock partition size).
+
+- `--kernel boot/shim-image.bin`: device build only
+  (`UART=UARTDM SHIM_BASE=0x80008000`, `TEST_HARNESS=0`) — never the
+  QEMU-harness `shim.elf` (see Troubleshooting: null dtb).
+- `--ramdisk …/bsd.rd.taimen`: the TAIMENRD payload, same default as
+  `tests/run_taimenrd_boot.sh` (`$HOME/taimen-c3/bsd.rd.taimen`);
+  pre-packaging, QEMU-validate it with
+  `ssh mireo 'cd ~/taimen-c3/repo && bash tests/run_taimenrd_boot.sh'`.
+  `--append-dtb`: stock taimen DTB extracted from the factory
+  boot.img (the tiny DTB in `tests/build_bootimg_e2e.sh` is
+  validation-only). That e2e script exercises these same flags but
+  writes mktemp `boot-taimen-{gzip,lz4}.img` files, not the final
+  artifact above. Host-side build only — `mkbootimg_v0.py` never
+  flashes, and ABL acceptance of the result is still unverified.
 
 ## QEMU harness (host-only, no device)
 
@@ -158,7 +226,9 @@ wrapper above (see `docs/boot-shim.md`).
 
 | Symptom | Cause / fix |
 |---|---|
-| `ERROR: shim: null dtb_pa` under QEMU | Non-harness build: without `TEST_HARNESS=1`, `entry.S` trusts `x0`, which the QEMU loader doesn't set to the fixture. Rebuild with `TEST_HARNESS=1` (device builds correctly omit it — ABL passes the real DTB). |
+| `ERROR: shim: null dtb_pa` under QEMU (`run_taimenrd_boot.sh`/harness) | Non-harness `shim.elf`: without `TEST_HARNESS=1`, `entry.S` trusts `x0`, which the QEMU loader doesn't set, so the DTB pointer is null. `run_taimenrd_boot.sh` defaults `SHIM=boot/shim.elf` — rebuild the harness form first (`make -C boot clean && make -C boot TEST_HARNESS=1`; PL011, `x0` forced to `0x44000000`). Device builds correctly omit it (ABL passes the real DTB); never point `SHIM=`/the harness `-kernel` at the device `shim-image.bin`. |
+| `config TAIMENRD` fails / `qc8998gcc`·`qc8998tlmm` undefined or misparsed | config(8) digit-ending device names: the draft names `qcgcc8998`/`qctlmm8998` end in `8`, which config(8) reads as a trailing unit number, not part of the name (`qctlmm8998*` wildcard breaks). Use the renamed letter-final `qc8998gcc*`/`qc8998tlmm*` in `kernel/TAIMEN{,RD}` with matching `files.fdt` `device`/`attach`/`file` tags (cfdriver/cfattach names) — patches 0002/0003 hunks are renamed, only their filenames are stale. `qcuartdm` (letter-final) is unaffected. |
+| Stuck at `root device:` — no installer prompt | Root-device meaning: generic-root kernels (TAIMEN/GENERIC, `config bsd swap generic`) have no default root, so `mountroot` prompts and blocks after autoconf — a *successful* shim→kernel handoff (harness rc 124 timeout kill is expected; `tests/fixtures/taimen-qemu-boot.log`). RD kernels (TAIMENRD/stock `bsd.rd`, `config bsd root on rd0a swap on rd0b` + mr.fs grafted by `rdsetroot`) instead print `root on rd0a …` and reach the installer — so `root device:` on a supposed TAIMENRD boot means wrong/generic kernel or a payload with no embedded mr.fs. Check `run_taimenrd_boot.sh`'s banner payload kind (TAIMENRD vs stock-fallback warning) and its `OpenBSD 8.0 (TAIMEN…` marker. |
 | Empty serial log, QEMU rc 0/124, harness exit 1 | virt-DTB overwrite: QEMU `virt` copies its generated DTB ROM blob at RAM base `0x40000000` after CLI loaders, clobbering a loader-loaded shim head. Use the harness's `-kernel` path: pass `shim.elf` (matched by `*.elf` suffix), not raw `shim.bin`, and don't hand-roll a `loader` line without `cpu-num=0`. |
 | "FDT totalsize must be 8-aligned" rejected elsewhere / padding added | Myth: `totalsize` need **not** be 8-aligned (stock taimen appended DTB `totalsize` is 392041, odd). The shim only bounds-checks it (`40…16 MiB`); only the `dtb_pa` alignment matters. Don't pad/reject on alignment. |
 | No output at all on device/QEMU | UART backend mismatch: a `UART=UARTDM` build prints to `0xc1b0000`, invisible on QEMU virt's PL011 serial at `0x09000000` (and vice versa). Match `UART=` to the target. |

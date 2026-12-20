@@ -176,6 +176,132 @@ graft. Two differences from the plain `TAIMEN` build above:
 - Copy the result back to mireo as `~/taimen-c3/bsd.rd.taimen` (outside
   the VM dir); that host path is what the boot tests consume.
 
+### TAIMENRD C.9 build recipe (`qc8998gcc` + `qc8998tlmm` + `qcuartdm`)
+
+Concrete form of the summary above, for the C.9 driver set. Verified
+against `build-openbsd-vm.sh` as shipped: boot with
+`OPENBSD_VM_KEEP_RUNNING=1 ... --boot-only`, drive the guest with
+`--root-console '<one-liner>' [...]`, `ssh -p 2222` (`SSH_PORT`) /
+`scp -P 2222` as `taimen` with `~/taimen-c3/vm/id_vm_ed25519`, stage in
+`/tmp/taimen/`, build in `/usr/obj/build`. The script downloads
+`sys.tar.gz` into `VM_DIR` (`~/taimen-c3/vm`) only — it never fetches
+`src.tar.gz` (needed for `mr.fs`, see the `rdsetroot` note below).
+
+Stage list (repo checkout on mireo → guest):
+
+| Repo file (size) | Guest staging → in-tree destination |
+|---|---|
+| `kernel/qc8998gcc.c` (13976 B) | `/tmp/taimen/qc8998gcc.c` → `sys/dev/fdt/qc8998gcc.c` |
+| `kernel/qc8998tlmm.c` (20485 B) | `/tmp/taimen/qc8998tlmm.c` → `sys/dev/fdt/qc8998tlmm.c` |
+| `kernel/qcuartdm.c` (35916 B) | `/tmp/taimen/qcuartdm.c` → `sys/dev/fdt/qcuartdm_fdt.c` (renamed; header is folded into the `.c`, so `kernel/qcuartdm.h` is **not** staged or installed) |
+| `kernel/TAIMENRD` (5865 B) | `/tmp/taimen/TAIMENRD` → `sys/arch/arm64/conf/TAIMENRD` (already carries `qc8998gcc*`/`qc8998tlmm*` `at fdt? early 1` and `qcuartdm* at fdt?`, `kernel/TAIMENRD:139-141`; standalone config, so the patches' `GENERIC` hunks do not affect it) |
+| `patches/0001-qcuartdm-driver.patch` (42317 B), `patches/0002-qcgcc8998.patch` (18341 B), `patches/0003-qctlmm8998.patch` (25807 B) | `/tmp/taimen/` → applied in order 0001 → 0002 → 0003 with `patch -p1` (patch filenames keep the older `qcgcc`/`qctlmm` spelling; the drivers/devices are `qc8998gcc`/`qc8998tlmm`) |
+| `~/taimen-c3/vm/sys.tar.gz` | `/tmp/sys.tar.gz` → extracted at `/usr/obj/build` |
+
+Patches touch, in tree: `sys/dev/fdt/files.fdt` (all three: `device`/`attach`/`file` for `qcuartdm`, `qc8998gcc`, `qc8998tlmm`),
+`sys/conf/files` (0003 only: `device qc8998tlmm`),
+`sys/arch/arm64/conf/GENERIC` (all three; upstream completeness only),
+and `sys/arch/arm64/arm64/machdep.c` (0001 only: `qcuartdm_init_cons()`
+hook). The driver bodies embedded in the patches are byte-identical to
+the `kernel/*.c` copies above, so the `cp` steps below are belt-and-braces
+against `kernel/` drifting after patch regeneration — keep them anyway.
+
+```sh
+# on mireo, VM running (OPENBSD_VM_KEEP_RUNNING=1 ... --boot-only):
+ssh-key=~/taimen-c3/vm/id_vm_ed25519
+ssh -p 2222 -i $ssh-key taimen@localhost 'mkdir -p /tmp/taimen'
+scp -P 2222 -i $ssh-key ~/taimen-c3/vm/sys.tar.gz taimen@localhost:/tmp/
+scp -P 2222 -i $ssh-key \
+    kernel/qc8998gcc.c kernel/qc8998tlmm.c kernel/qcuartdm.c \
+    kernel/TAIMENRD \
+    patches/0001-qcuartdm-driver.patch \
+    patches/0002-qcgcc8998.patch \
+    patches/0003-qctlmm8998.patch \
+    taimen@localhost:/tmp/taimen/
+```
+
+Unpack, patch, copy drivers + config in (short lines, safe for
+`--root-console`):
+
+```sh
+~/taimen-c3/vm/build-openbsd-vm.sh --root-console \
+  'mkdir -p /usr/obj/build && cd /usr/obj/build && tar -xzf /tmp/sys.tar.gz' \
+  'cd /usr/obj/build && patch -p1 < /tmp/taimen/0001-qcuartdm-driver.patch' \
+  'cd /usr/obj/build && patch -p1 < /tmp/taimen/0002-qcgcc8998.patch' \
+  'cd /usr/obj/build && patch -p1 < /tmp/taimen/0003-qctlmm8998.patch' \
+  'cp /tmp/taimen/qcuartdm.c sys/dev/fdt/qcuartdm_fdt.c' \
+  'cp /tmp/taimen/qc8998gcc.c sys/dev/fdt/qc8998gcc.c' \
+  'cp /tmp/taimen/qc8998tlmm.c sys/dev/fdt/qc8998tlmm.c' \
+  'cp /tmp/taimen/TAIMENRD sys/arch/arm64/conf/TAIMENRD'
+```
+
+Then `config` + `make`. `--root-console` only pumps ~3 s per command, so
+never run `make` as an inline argument and never pipe it to `head`:
+`scp` a build script in and launch it detached, then poll over ssh.
+
+```sh
+# guest build script /tmp/build-taimenrd-c9.sh (scp in, chmod +x):
+#   #!/bin/ksh
+#   cd /usr/obj/build/sys/arch/arm64/conf && config TAIMENRD \
+#     && cd ../compile/TAIMENRD && make -j4 obj && make -j4 \
+#     && echo MAKE_RC=0 || echo MAKE_RC=FAIL
+#   ls -l obj/bsd; rdsetroot -s obj/bsd
+~/taimen-c3/vm/build-openbsd-vm.sh --root-console \
+  'nohup ksh /tmp/build-taimenrd-c9.sh >/tmp/taimenrd-c9-build.log 2>&1 </dev/null &'
+# poll from mireo until MAKE_RC= appears:
+ssh -p 2222 -i $ssh-key taimen@localhost \
+  'tail -20 /tmp/taimenrd-c9-build.log; ls -l /usr/obj/build/sys/arch/arm64/compile/TAIMENRD/obj/bsd'
+```
+
+Timing / incremental vs full:
+
+- **Full rebuild** (fresh extract + patches + `config TAIMENRD` +
+  `make -j4` in a new compile dir): budget **~20 min** under TCG
+  (`-accel tcg,thread=multi`, `SMP`=4 vCPUs by default; match `-j` to
+  `SMP` if you raise it). Poll the log; no output != hung.
+- **Incremental** (reuse the persisted compile tree at
+  `/usr/obj/build/sys/arch/arm64/compile/TAIMENRD` on the guest disk —
+  only `/tmp` staging is lost at reboot, restage and re-`cp` the `.c`
+  files): rerun just `make -j4` there; only the touched driver object(s)
+  plus the relink rebuild. Re-running `config TAIMENRD`, or any change
+  to `TAIMENRD` / `files.fdt` / `sys/conf/files`, regenerates the build
+  Makefiles and is effectively a full rebuild — budget it as such.
+  `--reinstall` (new `root.qcow2`) also resets you to a full rebuild.
+
+`rdsetroot` note: run the guest's installed `/usr/sbin/rdsetroot` (do not
+rebuild it) on the **unstripped** `obj/bsd` only. `rdsetroot -s obj/bsd`
+must print `12582912` (`MINIROOTSIZE=24576` × 512 B); `mr.fs` must fit
+that capacity. Then `cp -p bsd bsd.rd.taimen && rdsetroot -d
+bsd.rd.taimen mr.fs`, verify round-trip (`-s`, `-x` + `cmp` prefix,
+identical `wc -c`) and never strip before verifying — full sequence in
+`research/rdsetroot.md` §5. `mr.fs` needs a full `src.tar.gz` tree
+(`distrib/arm64/ramdisk/`); the VM script does not fetch it, so get
+`https://cdn.openbsd.org/pub/OpenBSD/8.0/src.tar.gz` separately (or reuse
+an extracted stock `mr.fs`, as C.8 did). Copy out and promote on mireo:
+`scp -P 2222 -i $ssh-key taimen@localhost:/tmp/bsd.rd.taimen
+~/taimen-c3/bsd.rd.taimen` (after `cp` in the guest), i.e. outside
+`VM_DIR`, where the boot tests consume it.
+
+Expected artifacts + sizes:
+
+| Artifact | Expected |
+|---|---|
+| `compile/TAIMENRD/obj/bsd` (unstripped ELF, `.symtab` present) | C.8 baseline was 15,854,272 B (`docs/boot-shim.md` C.8); C.9 adds GCC/TLMM text, so expect the same ~15.8–15.9 MB ballpark — record the exact `wc -c`/SHA256 from the build log, do not assume C.8's hash. Gate is the 64 MiB span (`tools/check_kernel_elf.py --require-rd`), not an exact byte count |
+| `qcuartdm_fdt.o`, `qc8998gcc.o`, `qc8998tlmm.o` in the compile dir | present (proves `files.fdt`/`conf/files` wiring picked all three up) |
+| `mr.fs` | ≤ 12,582,912 B; `rdsetroot -x` extracts exactly 12,582,912 B |
+| `bsd.rd.taimen` | byte-size **identical** to `obj/bsd` (`rdsetroot` never changes file size/ELF headers) |
+| `~/taimen-c3/bsd.rd.taimen` on mireo | the copied-out artifact; identical size to `obj/bsd` |
+
+Log locations:
+
+- Guest: `/tmp/taimenrd-c9-build.log` (the detached build; **`/tmp` is
+  cleared at every boot** — `scp` it out before rebooting if you need it),
+  plus the copied-in script `/tmp/build-taimenrd-c9.sh`.
+- Host (`~/taimen-c3/vm/`): `boot-serial.log` (guest console record),
+  `qemu-boot.{out,err}`, `ssh-check.log`, `qemu.pid`; during install
+  only: `install-serial.log`, `install-driver.log`, `qemu-install.{out,err}`.
+  The build log itself lives only in the guest until you copy it out.
+
 ## Shutdown
 
 From the root console: `halt -p` (plain `poweroff` is not on the default

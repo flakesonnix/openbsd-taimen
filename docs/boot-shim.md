@@ -218,6 +218,32 @@ Own kernel + own ramdisk system through the shim to the installer:
   `research/uartdm-attach-test.md`: stdout-pointing UARTDM on wrong
   window hangs in unbounded cnputc spin), GCC clocks/TLMM (C.9).
 
+## Phase C.9 — Qualcomm clocks/pins/UARTDM tty (built, QEMU-boot-verified)
+
+50-agent round + lead integration. Kernel now carries:
+
+- `qc8998gcc` (GCC MSM8998): stage-2 RCG programming for BLSP UART
+  sources (Linux table-verified), hashed factory clock-ID translation
+  (`0x1e1965a3`→69 UART2-apps, `0x8f283c1d`→54, `0xc3298bd7`→53,
+  `0x8caa5b4f`→37), dummy-enable elsewhere. NOTE device name must not
+  end in a digit (config(8) `getdevbase`) — hence `qc*8998` names.
+- `qc8998tlmm` (TLMM): 150-GPIO controller + pinctrl for
+  `blsp_uart8_a` console pins, interrupts (KPSS target=3).
+- `qcuartdm` tty wedge: cdevsw/termios, IRQ RX + polled TX fallback,
+  bounded polls (100k), 115200 only via firmware CSR until GCC rates
+  are trusted; early console unchanged (`research/c9-tty-review.md`).
+- Shim: VA-mode DTB copy-to-scratch + stdout-path patch (physical
+  mode unchanged, QEMU fixtures still pass).
+- Patches apply sequentially 0001→0005 on pristine 8.0
+  (`tools/verify_patches.sh`); TAIMEN/TAIMENRD gained
+  `qc8998gcc*`/`qc8998tlmm* … early 1` (attach-order load-bearing).
+
+VM build with final repo artifacts PASS: `bsd.rd.taimen` 15,857,249 B,
+SHA256 `48afe99a…2b98c`; EL1 shim boot → installer PASS
+(`tests/fixtures/taimenrd-c9-boot.log`), drivers correctly absent on
+virt DTB. Host tests 33+. Next: ABL probes (unlock decision), GCC
+clock programming on HW, USB host (DWC3 compat patch 0004 ready).
+
 ## Phase C.3 implementation status (15-agent parallel build, verified)
 
 Host prototype built with `aarch64-none-elf-` GCC (nixpkgs

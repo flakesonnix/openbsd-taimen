@@ -50,6 +50,13 @@ owner consent (unlock wipes userdata). See README safety rules + `docs/debugging
   `d7e82520…`. Next (C.9): GCC clocks (UARTDM clock), TLMM, UARTDM tty
   wedge; hardware probes remain gated on explicit unlock decision.
   See `docs/boot-shim.md` C.8 + `docs/getting-started.md`.
+- ✅ Phase C.9 Qualcomm support: GCC (stage-2 RCG + hashed-ID xlate),
+  TLMM (GPIO+pinctrl+IRQ), UARTDM tty wedge — all VM-built into
+  TAIMENRD `bsd.rd` (SHA256 `48afe99a…`), EL1 boot verified, patches
+  0001–0005 sequential. Shim DTB-copy hardening. Next: ABL probes +
+  first hardware boot after explicit unlock decision; then USB host
+  (DWC3/QUSB2/RPM) → SSH. See `docs/boot-shim.md` C.9 and
+  `docs/unlock-decision.md` (currently NO-GO).
 - ✅ Phase C.5 taimen platform integration: EL2 entry PASS (x29 shim bug
   found+fixed), Image-header shim + compressing bootimg builder, real
   taimen DTB/DTBO analysis (`research/taimen-dtb.md`), 8.0 ABI audit
