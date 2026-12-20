@@ -1,0 +1,54 @@
+{
+  "_note": "ABL hypothetical memory map fixture (DRAM base 0x80000000): naive base+header-relative load addresses for the stock taimen boot.img (kernel rel 0x8000, ramdisk rel 0x1000000, tags rel 0x100 -- research/shim-ramdisk-layout.md S4, research/bootloader-analysis.md:322) plus a hypothetical 64 MiB shim block and the top /reserved-memory carveouts from research/taimen-dtb.md S3. EXPECTED TO FAIL tools/memcheck.py (exit 1, OVERLAP lines): this is the point. The naive map is internally inconsistent, so ABL must relocate the DTB scratch, the decompressed kernel span, and/or the ramdisk (and the shim block derivation must avoid reserved carveouts) -- final ABL PAs are probe-gated/UNKNOWN (research/taimen-dtb.md S9, research/shim-ramdisk-layout.md S4 verdict). Validate: python3 tools/memcheck.py tests/fixtures/abl-map.json (exit 1 with OVERLAP lines). _note/_dram_base keys at top level and per-region are ignored by memcheck (it reads only name/start/size; tools/memcheck.py:47-106).",
+  "_dram_base": "0x80000000",
+  "regions": [
+    {
+      "name": "tags-scratch-HYPOTHETICAL",
+      "start": "0x80000100",
+      "size": "0x100000",
+      "_note": "HYPOTHETICAL tags/DTB scratch: DRAM base 0x80000000 + boot.img tags rel 0x100, with a 1 MiB (0x100000) question-region reservation [0x80000100,0x80100100) -- far larger than the shipped base DTB (392041 B, research/taimen-dtb.md S1) because the final ABL DTB PA/size are UNKNOWN. COLLIDES with kernel-field: overlap 0x80008000..0x80100100 covers the kernel-field start, so ABL must relocate the DTB (final PA probe-gated); never trust this PA."
+    },
+    {
+      "name": "kernel-field",
+      "start": "0x80008000",
+      "size": "0x2688000",
+      "_note": "Stock kernel-field load hypothesis: DRAM base + kernel rel 0x8000 = 0x80008000 (also the taimen shim link base, boot/shim.ld), decompressed Image span 0x2688000 (image_size) => [0x80008000,0x82690000). COLLIDES with tags-scratch-HYPOTHETICAL (above), with the whole ramdisk load (ramdisk [0x81000000,0x81b1913b) lies inside this span), and with the shim-block tail (0x82400000..0x82690000). Naive base+rel cannot simultaneously describe the stock decompressed span and the ramdisk/tags -- ABL relocates one or more, or image_size span != occupied RAM (research/shim-ramdisk-layout.md S4, research/bootloader-analysis.md:354). Note the real shim payload occupying the kernel field is only tens of KiB, unlike this stock span."
+    },
+    {
+      "name": "ramdisk",
+      "start": "0x81000000",
+      "size": "0xb1913b",
+      "_note": "Stock ramdisk load hypothesis: DRAM base + ramdisk rel 0x1000000 = 0x81000000, size 11637051 B stock compressed (= 0xb1913b exactly, encoded hex) => [0x81000000,0x81b1913b). COLLIDES with kernel-field: the whole ramdisk lies inside the decompressed kernel span [0x80008000,0x82690000), so ABL must relocate the ramdisk and/or the decompressed kernel. (Page-rounded ramdisk end 0x822ef000 in research/shim-ramdisk-layout.md S4 is what derives the 0x82400000 shim block below; exact compressed end is used here per task.)"
+    },
+    {
+      "name": "shim-block-HYPOTHETICAL",
+      "start": "0x82400000",
+      "size": "0x4000000",
+      "_note": "HYPOTHETICAL 64 MiB OpenBSD kernel block (0x4000000) at 0x82400000 => [0x82400000,0x86400000), the shim-derived block_base under the naive map (block after page-rounded ramdisk end + >=1 MiB gap, 2 MiB aligned; research/shim-ramdisk-layout.md S4/S5, entry would be block_base+0x200000). COLLIDES twice: with the kernel-field decompressed span tail (0x82400000..0x82690000, counterfactual for stock but exposed if ABL places the stock span here) and with removed_regions/hyp carveout (0x85800000..0x86400000, 12 MiB) -- so on device the block placement must be re-derived against the ABL-patched DTB reserved-memory and may need relocation below/above the carveouts; do not reuse this PA blindly."
+    },
+    {
+      "name": "removed_regions",
+      "start": "0x85800000",
+      "size": "0x3700000",
+      "_note": "Reserved carveout #1 from research/taimen-dtb.md S3 top row: removed_regions@85800000, 0x85800000 + 0x3700000, no-map removed-dma-pool => [0x85800000,0x88f00000). This is the DTB umbrella at the hyp_mem@0x85800000 address of the generic MSM8998 map (research/bootloader-analysis.md:197), covering the hyp/xbl/smem/tz sub-carveouts (xbl_mem@0x85e00000, smem@0x86000000, tz_mem@0x86200000 0x2d00000) -- encoded once at whole-region granularity from taimen-dtb.md so the sub-carveouts do not false-overlap each other. COLLIDES with shim-block-HYPOTHETICAL tail (0x85800000..0x86400000): the ABL runtime merged /reserved-memory must be preserved verbatim or the allocator hands out hyp/TZ RAM."
+    },
+    {
+      "name": "spss_region",
+      "start": "0x8ab00000",
+      "size": "0x700000",
+      "_note": "Reserved carveout from research/taimen-dtb.md S3 (3rd row): spss_region@8ab00000, 0x8ab00000 + 0x700000, no-map removed-dma-pool => [0x8ab00000,0x8b200000). Ends exactly at pil_adsp_region start (adjacent, half-open ranges do not overlap). Disjoint from the low hypothetical loads and from shim-block-HYPOTHETICAL; included to bound the legitimately reserved upper DRAM window."
+    },
+    {
+      "name": "pil_adsp_region",
+      "start": "0x8b200000",
+      "size": "0x1a00000",
+      "_note": "Reserved carveout from research/taimen-dtb.md S3 (2nd row): pil_adsp_region@0x8b200000, 0x8b200000 + 0x1a00000, no-map removed-dma-pool => [0x8b200000,0x8cc00000). Ends exactly at modem_region start (adjacent, half-open ranges do not overlap). Disjoint from the low hypothetical loads; included as a top-entry carveout bounding reserved DRAM."
+    },
+    {
+      "name": "modem_region",
+      "start": "0x8cc00000",
+      "size": "0x7000000",
+      "_note": "Reserved carveout from research/taimen-dtb.md S3 (4th row, modem): modem_region@8cc00000, 0x8cc00000 + 0x7000000, no-map removed-dma-pool => [0x8cc00000,0x93c00000), base-DTB size encoded. CAUTION: after DTBO idx12 the merged runtime size grows to 0x7800000 (research/taimen-dtb.md S7a frag100) => [0x8cc00000,0x94400000); trust the ABL-patched runtime DTB, since a base-only map hands TZ/modem RAM to the allocator (research/taimen-dtb.md S8). Disjoint from the low hypothetical loads as encoded."
+    }
+  ]
+}

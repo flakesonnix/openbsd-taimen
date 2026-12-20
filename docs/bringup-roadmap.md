@@ -50,6 +50,26 @@ owner consent (unlock wipes userdata). See README safety rules + `docs/debugging
   `d7e82520…`. Next (C.9): GCC clocks (UARTDM clock), TLMM, UARTDM tty
   wedge; hardware probes remain gated on explicit unlock decision.
   See `docs/boot-shim.md` C.8 + `docs/getting-started.md`.
+- ✅ Phase C.9 Qualcomm support: GCC (stage-2 RCG + hashed-ID xlate),
+  TLMM (GPIO+pinctrl+IRQ), UARTDM tty wedge — all VM-built into
+  TAIMENRD `bsd.rd` (SHA256 `48afe99a…`), EL1 boot verified, patches
+  0001–0005 sequential. Shim DTB-copy hardening. Next: ABL probes +
+  first hardware boot after explicit unlock decision; then USB host
+  (DWC3/QUSB2/RPM) → SSH. See `docs/boot-shim.md` C.9 and
+  `docs/unlock-decision.md` (currently NO-GO).
+- ✅ Phase C.11 pre-unlock engineering: UARTDM clock wiring, shim
+  reserved-memory-aware placement + GCC poke, GCC ROOT_EN unified
+  refcount, baud tolerance fix. Final artifact `07de93a5…` EL1-boot
+  verified. Unlock still NO-GO pending ABL probes + backup.
+- ✅ Phase C.12 serial-free bring-up: DWC3 peripheral gadget + CDC ACM
+  tty driver written and VM-built (`kernel/qcdwc3dev.c`,
+  `patches/0006-qcdwc3dev.patch`, wired into `kernel/TAIMEN{,RD}`),
+  inert on QEMU `virt` (no DWC3 to attach to), hardware-unverified.
+  Ordinary USB-C data cable + CDC ACM is now the primary debug path;
+  UARTDM/cereal is optional fallback only, never a prerequisite.
+  Evidence: `tests/fixtures/taimenrd-c12-boot.log`,
+  `tests/test_cdc_acm_desc.py`, `research/c12-cdc-acm.md`. Next: ABL
+  probes + first hardware boot after explicit unlock decision.
 - ✅ Phase C.5 taimen platform integration: EL2 entry PASS (x29 shim bug
   found+fixed), Image-header shim + compressing bootimg builder, real
   taimen DTB/DTBO analysis (`research/taimen-dtb.md`), 8.0 ABI audit
@@ -77,20 +97,26 @@ owner consent (unlock wipes userdata). See README safety rules + `docs/debugging
 - Unpack stock `boot.img`/`dtbo.img` (header version, kernel/ramdisk/tags/dtbo
   addresses, appended DTB, DTBO entries/index) — resolves `[VERIFY]` items.
 - Shim spec frozen: ELF loader for `bsd.rd` from ramdisk field, DTB copy+patch
-  (bootargs/stdout-path, memory verbatim), polled UARTDM + ramoops sink,
+  (bootargs/stdout-path, memory verbatim), polled UARTDM (shim/fallback) +
+  ramoops sink — CDC ACM primary in-kernel (C.12) —
   jump `x0=esym,x1=0,x2=DTB` same EL. Sizes vs 40 MiB budget **[VERIFY]**.
 - OpenBSD build host ready: OpenBSD/arm64 VM/native (QEMU `virt`), kernel-only loop.
 - Dummy-payload probe plan (does **not** touch partitions): gzipped payload +
-  appended DTB printing `x0`/cmdline/initrd bounds via polled UART — validates
+  appended DTB printing `x0`/cmdline/initrd bounds via polled UART (bare
+  stubs; CDC ACM from the first real kernel) — validates
   ABL load PA/EL/cache/DTB. Requires unlocked bootloader (`fastboot boot` only).
 
 ## M3 — ARM64 bring-up / first light
 
 - Shim v0 → stock `bsd.rd`, FDT-only entry → `initarm` output.
-- Console: cereal debug cable @115200n8 (BLSP2 UART1) primary; minimal in-kernel
-  UARTDM printk/driver replaces shim-polled output. (No test pads, no SuzyQ.)
+- Console: ordinary USB-C data cable + CDC ACM gadget (C.12,
+  `kernel/qcdwc3dev.c`) primary; cereal debug cable @115200n8 (BLSP2
+  UART1) / UARTDM optional fallback only, never a prerequisite. Minimal
+  in-kernel UARTDM printk/driver replaces shim-polled output on the
+  fallback path. (No test pads, no SuzyQ.)
 - CPU/GICv3/timer/PSCI-SMP probe; Kryo280 entries in `cpu.c`; SCM/SMEM/SPMI/PON smoke test.
-- Success = reproducible serial log. Display/touch/WLAN explicitly later.
+- Success = reproducible debug log over CDC ACM (or fallback
+  UARTDM/ramoops). Display/touch/WLAN explicitly later.
 
 ## M4 — Basic hardware
 
@@ -126,6 +152,7 @@ owner consent (unlock wipes userdata). See README safety rules + `docs/debugging
 
 Wipe-on-unlock (once); brick via relock-with-custom / firmware-partition flash /
 critical-unlock / ARB downgrade / slot mismatch; ABL unknowns (load PAs, header
-handling, ramoops preservation, retail UART clock/pin liveness, hyp/PSCI for
+handling, ramoops preservation, retail UART clock/pin liveness (fallback
+channel only; CDC ACM path avoids it), hyp/PSCI for
 OpenBSD); `bsd.rd` vs 40 MiB budget; touch/panel rev variance; pmOS clock fragility
 (`clk_ignore_unused`) foreshadowing GCC/RPM work.

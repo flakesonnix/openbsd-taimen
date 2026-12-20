@@ -1,6 +1,9 @@
-/* Freestanding AArch64 boot shim: validate FDT, patch /chosen/bootargs,
- * load uncompressed OpenBSD bsd ELF from ramdisk payload, clean D-caches,
- * jump to e_entry with x0=esym, x1=0, x2=dtb_pa.  No libc/allocation. */
+/* Freestanding AArch64 boot shim: validate FDT, patch /chosen/bootargs
+ * (and stdout-path on the DTB copy in VA-tagged mode), load
+ * uncompressed OpenBSD bsd ELF from ramdisk payload, clean D-caches,
+ * jump to e_entry with x0=esym, x1=0, x2=dtb_pa (the scratch copy in
+ * VA-tagged mode, the original DTB in physical mode).
+ * No libc/allocation. */
 #include "uart.h"
 #define FDT_MAGIC     0xd00dfeedu
 #define FDT_BEGIN_NODE 1u
@@ -21,6 +24,29 @@ static unsigned long rd32be(volatile const unsigned char *p) {
 }
 static unsigned long rd64be(volatile const unsigned char *p) {
 	return (rd32be(p) << 32) | rd32be(p + 4);
+}
+static unsigned long cells_be(volatile const unsigned char *p,
+			      unsigned long n) {
+	unsigned long v = 0, i;
+	for (i = 0; i < n; i++)
+		v = (v << 8) | p[i];
+	return v;
+}
+static int bytes_contain(const unsigned char *h, unsigned long hlen,
+			 const char *needle) {
+	unsigned long i, j, nlen = 0;
+	while (needle[nlen])
+		nlen++;
+	if (nlen == 0 || hlen < nlen)
+		return 0;
+	for (i = 0; i + nlen <= hlen; i++) {
+		for (j = 0; j < nlen; j++)
+			if (h[i + j] != (unsigned char)needle[j])
+				break;
+		if (j == nlen)
+			return 1;
+	}
+	return 0;
 }
 static unsigned int rd16le(volatile const unsigned char *p) {
 	return (unsigned int)p[0] | ((unsigned int)p[1] << 8);
@@ -60,6 +86,16 @@ static void shim_memcpy(void *dst, const void *src, unsigned long n) {
 	volatile const unsigned char *s = (volatile const unsigned char *)src;
 	while (n--)
 		*d++ = *s++;
+}
+/* Backward copy for overlapping ranges where dst > src. */
+static void shim_memcpy_backward(void *dst, const void *src,
+				 unsigned long n) {
+	volatile unsigned char *d = (volatile unsigned char *)dst;
+	volatile const unsigned char *s = (volatile const unsigned char *)src;
+	while (n > 0) {
+		n--;
+		d[n] = s[n];
+	}
 }
 static void shim_memset(void *dst, int c, unsigned long n) {
 	volatile unsigned char *d = (volatile unsigned char *)dst;
@@ -131,17 +167,39 @@ void shim_main(unsigned long dtb_pa)
 	 * kernel path, skipped by process_kernel_args); a Linux console=
 	 * string would be misparsed. "bsd" alone is the minimal value. */
 	static const char bootargs_new[] = "bsd";
+	static const char stdout_path_new[] = "serial0";
 	unsigned char *dtb;
 	unsigned long totalsize, version;
 	unsigned long off_struct, off_strings, size_struct, size_strings;
 	unsigned long struct_end_rel, strings_end_rel;
 	unsigned long pos, initrd_start = 0, initrd_end = 0;
-	unsigned char *bootargs_val = 0;
-	unsigned long bootargs_len = 0;
-	int have_start = 0, have_end = 0, have_bootargs = 0;
+	unsigned char *bootargs_val = 0, *stdout_val = 0;
+	unsigned long bootargs_len = 0, stdout_len = 0;
+	int have_start = 0, have_end = 0, have_bootargs = 0, have_stdout = 0;
 	int depth = -1, chosen_depth = -1, in_chosen = 0;
 	unsigned long i;
+	/* C.11: memory-map aware placement + GCC poke inputs. */
+	unsigned long addr_cells = 2, size_cells = 1;
+	unsigned long mem_addr[8], mem_size[8];
+	int mem_count = 0;
+	unsigned long resv_addr[32], resv_size[32];
+	int resv_count = 0;
+	int memory_depth = -1, resv_cont_depth = -1, resv_child_depth = -1;
+	int cur_resv_nomap = 0, cur_resv_reg = 0, cur_resv_ramoops = 0;
+	int cur_resv_splash = 0;
+	unsigned long ramoops_addr = 0, splash_addr = 0, splash_size = 0;
+	unsigned long cur_resv_addr = 0, cur_resv_size = 0;
+	int gcc_cand_depth = -1;
+	unsigned long cur_reg0 = 0, cur_reg1 = 0;
+	int cur_reg_seen = 0;
+	unsigned long gcc_base = 0, gcc_size = 0;
+	unsigned long ramoops_size = 0;
+	unsigned long node_ac[16], node_sc[16];
+	int node_ac_init = 0;
 
+	node_ac[0] = addr_cells;
+	node_sc[0] = size_cells;
+	node_ac_init = 1;
 	uart_puts("\r\nshim: Pixel 2XL boot shim\r\n");
 	phex("shim: dtb_pa=0x", dtb_pa);
 	uart_puts("\r\n");
@@ -210,10 +268,39 @@ void shim_main(unsigned long dtb_pa)
 			if (pos > struct_end_rel)
 				die("FDT node name overruns block");
 			depth++;
+			if (depth >= 1 && depth < 16) {
+				node_ac[depth] = node_ac[depth - 1];
+				node_sc[depth] = node_sc[depth - 1];
+			}
 			if (depth == 1 && str_eq(name, "chosen")) {
 				in_chosen = 1;
 				chosen_depth = depth;
 			}
+			if (depth == 1 &&
+			    (str_eq(name, "memory") ||
+			     (bounded_len(name, dtb + struct_end_rel) > 6 &&
+			      name[6] == '@' &&
+			      name[0] == 'm' && name[1] == 'e' &&
+			      name[2] == 'm' && name[3] == 'o' &&
+			      name[4] == 'r' && name[5] == 'y')))
+				memory_depth = depth;
+			if (depth == 1 && str_eq(name, "reserved-memory")) {
+				resv_cont_depth = depth;
+			} else if (resv_cont_depth >= 0 && depth == resv_cont_depth + 1) {
+				resv_child_depth = depth;
+				cur_resv_nomap = 0;
+				cur_resv_reg = 0;
+				cur_resv_ramoops = bytes_contain(name,
+				    bounded_len(name, dtb + struct_end_rel),
+				    "ramoops");
+				cur_resv_splash = bytes_contain(name,
+				    bounded_len(name, dtb + struct_end_rel),
+				    "splash");
+			}
+			/* per-node GCC candidate reset */
+			cur_reg_seen = 0;
+			if (depth != gcc_cand_depth)
+				gcc_cand_depth = -1;
 			break;
 		}
 		case FDT_END_NODE:
@@ -221,6 +308,33 @@ void shim_main(unsigned long dtb_pa)
 				die("unbalanced FDT END_NODE");
 			if (in_chosen && depth == chosen_depth)
 				in_chosen = 0;
+			if (memory_depth == depth)
+				memory_depth = -1;
+			if (resv_child_depth == depth) {
+				if (cur_resv_ramoops && cur_resv_reg &&
+				    ramoops_addr == 0) {
+					ramoops_addr = cur_resv_addr;
+					ramoops_size = cur_resv_size;
+				}
+				if (cur_resv_splash && cur_resv_reg &&
+				    splash_addr == 0) {
+					splash_addr = cur_resv_addr;
+					splash_size = cur_resv_size;
+				}
+				if (cur_resv_nomap && cur_resv_reg &&
+				    resv_count < 32) {
+					resv_addr[resv_count] = cur_resv_addr;
+					resv_size[resv_count] = cur_resv_size;
+					resv_count++;
+				}
+				resv_child_depth = -1;
+			}
+			if (resv_cont_depth == depth)
+				resv_cont_depth = -1;
+			if (gcc_cand_depth == depth && cur_reg_seen) {
+				gcc_base = cur_reg0;
+				gcc_size = cur_reg1;
+			}
 			depth--;
 			break;
 		case FDT_PROP: {
@@ -258,8 +372,64 @@ void shim_main(unsigned long dtb_pa)
 					bootargs_val = (unsigned char *)val;
 					bootargs_len = len;
 					have_bootargs = 1;
+				} else if (str_eq(pname, "stdout-path") &&
+					   !have_stdout) {
+					stdout_val = (unsigned char *)val;
+					stdout_len = len;
+					have_stdout = 1;
 				}
 			}
+			/* C.11 placement/GCC inputs (all bounds-checked). */
+			if (str_eq(pname, "#address-cells") && len >= 4 &&
+			    depth >= 0 && depth < 16) {
+				unsigned long v = rd32be(val);
+				if (v >= 1 && v <= 2) {
+					node_ac[depth] = v;
+					if (depth == 0)
+						addr_cells = v;
+				}
+			} else if (str_eq(pname, "#size-cells") && len >= 4 &&
+			    depth >= 0 && depth < 16) {
+				unsigned long v = rd32be(val);
+				if (v >= 1 && v <= 2) {
+					node_sc[depth] = v;
+					if (depth == 0)
+						size_cells = v;
+				}
+			}
+			if (str_eq(pname, "reg")) {
+				unsigned long ac = node_ac_init ? node_ac[depth] : addr_cells;
+				unsigned long sc_ = node_ac_init ? node_sc[depth] : size_cells;
+				unsigned long stride = (ac + sc_) * 4;
+				if (stride != 0 && len >= stride) {
+					unsigned long a = cells_be(val, ac * 4);
+					unsigned long sz = cells_be(val + ac * 4, sc_ * 4);
+					cur_reg0 = a;
+					cur_reg1 = sz;
+					cur_reg_seen = 1;
+					if (memory_depth == depth &&
+					    mem_count < 8) {
+						unsigned long off;
+						for (off = 0; off + stride <= len && mem_count < 8; off += stride) {
+							mem_addr[mem_count] = cells_be(val + off, ac * 4);
+							mem_size[mem_count] = cells_be(val + off + ac * 4, sc_ * 4);
+							mem_count++;
+						}
+					}
+					if (resv_child_depth == depth) {
+						cur_resv_addr = a;
+						cur_resv_size = sz;
+						cur_resv_reg = 1;
+					}
+				}
+			} else if (resv_child_depth == depth &&
+			    str_eq(pname, "no-map")) {
+				cur_resv_nomap = 1;
+			}
+			if (str_eq(pname, "compatible") &&
+			    (bytes_contain(val, len, "qcom,gcc-8998-v2") ||
+			     bytes_contain(val, len, "qcom,gcc-msm8998")))
+				gcc_cand_depth = depth;
 			pos += align_up(len, 4);
 			if (pos > struct_end_rel)
 				die("FDT PROP padding overruns block");
@@ -296,23 +466,14 @@ walker_done:
 		uart_puts("shim: bootargs: (none)\r\n");
 	}
 
-	/* ---- 3. Patch bootargs in place, only if the new string fits ---- */
-	if (have_bootargs) {
-		if (bootargs_len >= sizeof(bootargs_new)) {
-			shim_memcpy(bootargs_val, bootargs_new,
-				    sizeof(bootargs_new));
-			if (bootargs_len > sizeof(bootargs_new))
-				shim_memset(bootargs_val + sizeof(bootargs_new),
-					    0,
-					    bootargs_len - sizeof(bootargs_new));
-			uart_puts("shim: bootargs overwritten in place\r\n");
-		} else {
-			uart_puts("shim: WARNING: bootargs too short, "
-				  "keeping original\r\n");
-		}
-	}
+	/*
+	 * bootargs/stdout-path patches are deferred to step 3, once
+	 * VA-tagged mode is known from e_entry: they then apply to the
+	 * DTB scratch copy (VA mode) or to the original DTB in place
+	 * (physical mode, unchanged QEMU-verified behavior).
+	 */
 
-	/* ---- 4. Parse ELF64 LE at initrd_start; validate all PT_LOADs ---- */
+	/* ---- 3. Parse ELF64 LE at initrd_start; validate all PT_LOADs ---- */
 	{
 		unsigned char *elf = (unsigned char *)initrd_start;
 		unsigned long initrd_size = initrd_end - initrd_start;
@@ -342,15 +503,156 @@ walker_done:
 		    phnum > (initrd_size - phoff) / phentsize)
 			die("ELF program headers out of ramdisk");
 
+		/*
+		 * Effective DTB handed to the kernel. VA-tagged mode:
+		 * copy the whole FDT to a scratch buffer right after
+		 * the ramdisk source (initrd_end, 8-aligned) and pass
+		 * the copy PA in x2, so the ELF load block and kernel
+		 * pmap_steal can never clobber the FDT we hand over
+		 * (and the ABL DTB itself is left untouched). Physical
+		 * mode: keep the original DTB PA and patch in place,
+		 * exactly as before (QEMU fixtures byte-identical).
+		 * The copy is made before Pass 1 so block_base below
+		 * can be placed past scratch_end as well.
+		 */
+		unsigned long kernel_dtb_pa = dtb_pa;
+		unsigned long kernel_dtb_end = dtb_end;
+
+		if ((entry >> 48) != 0) {
+			unsigned long scratch = align_up(initrd_end, 8);
+
+			if (scratch < initrd_end ||
+			    totalsize > ~0ul - scratch)
+				die("DTB scratch address wraps");
+			if (scratch > dtb_pa &&
+			    ranges_overlap(scratch, scratch + totalsize,
+					   dtb_pa, dtb_end))
+				shim_memcpy_backward((void *)scratch, dtb,
+						     totalsize);
+			else
+				shim_memcpy((void *)scratch, dtb, totalsize);
+			kernel_dtb_pa = scratch;
+			kernel_dtb_end = scratch + totalsize;
+			phex("shim: DTB copied to scratch=0x", scratch);
+			uart_puts("\r\n");
+			/*
+			 * stdout-path patch, in the copy only: set the
+			 * short "serial0" alias if the existing prop
+			 * value has room (incl. NUL); else leave it.
+			 * linux,initrd-start/end are deliberately left
+			 * verbatim in the copy -- stripping them would
+			 * mean zeroing shared strings-block names, and
+			 * the OpenBSD kernel ignores them.
+			 */
+			if (have_stdout) {
+				unsigned char *sp =
+					(unsigned char *)kernel_dtb_pa +
+					(stdout_val - dtb);
+
+				if (stdout_len >= sizeof(stdout_path_new)) {
+					shim_memcpy(sp, stdout_path_new,
+						    sizeof(stdout_path_new));
+					if (stdout_len >
+					    sizeof(stdout_path_new))
+						shim_memset(sp +
+						    sizeof(stdout_path_new), 0,
+						    stdout_len -
+						    sizeof(stdout_path_new));
+					uart_puts("shim: stdout-path "
+						  "overwritten in copy\r\n");
+				} else {
+					uart_puts("shim: WARNING: "
+						  "stdout-path too short, "
+						  "keeping original\r\n");
+				}
+			}
+		}
+
+		/* Patch bootargs on the effective DTB (copy in VA mode,
+		 * original in physical mode), only if the new string fits. */
+		if (have_bootargs) {
+			unsigned char *bp =
+				(unsigned char *)kernel_dtb_pa +
+				(bootargs_val - dtb);
+
+			if (bootargs_len >= sizeof(bootargs_new)) {
+				shim_memcpy(bp, bootargs_new,
+					    sizeof(bootargs_new));
+				if (bootargs_len > sizeof(bootargs_new))
+					shim_memset(bp + sizeof(bootargs_new),
+						    0,
+						    bootargs_len -
+						    sizeof(bootargs_new));
+				uart_puts("shim: bootargs overwritten "
+					  "in place\r\n");
+			} else {
+				uart_puts("shim: WARNING: bootargs too short, "
+					  "keeping original\r\n");
+			}
+		}
+
 		/* VA-tagged (OpenBSD) ELF: choose 2MiB-aligned 64MiB load
-		 * block after ramdisk source AND after DTB (FDT must stay
-		 * outside the block; kernel pmap_steal would zero it). */
+		 * block after ramdisk source, original DTB AND DTB copy
+		 * (FDT must stay outside the block; kernel pmap_steal
+		 * would zero it). */
 		unsigned long block_base = 0;
 		if ((entry >> 48) != 0) {
-			unsigned long hi_end = initrd_end > dtb_end ?
-				initrd_end : dtb_end;
-			block_base = align_up(hi_end + 0x100000ul, 0x200000ul);
+			unsigned long hi_end = initrd_end;
+			unsigned long blk, guard_limit;
+			int iter, r;
+
+			if (dtb_end > hi_end)
+				hi_end = dtb_end;
+			if (kernel_dtb_end > hi_end)
+				hi_end = kernel_dtb_end;
+			blk = align_up(hi_end + 0x100000ul, 0x200000ul);
+			guard_limit = hi_end + 0x20000000ul;
+			/* Candidate search: 64MiB block must avoid every
+			 * /reserved-memory no-map range and lie inside a
+			 * single /memory range (when parsed).  Bounded. */
+			for (iter = 0; iter < 128; iter++) {
+				unsigned long jump = 0;
+				int bad = 0;
+
+				for (r = 0; r < resv_count; r++) {
+					unsigned long rend = resv_addr[r] + resv_size[r];
+					if (rend == resv_addr[r])
+						continue;
+					if (ranges_overlap(blk, blk + 0x4000000ul,
+							   resv_addr[r], rend)) {
+						unsigned long nj = align_up(rend, 0x200000ul);
+						if (nj > jump)
+							jump = nj;
+						bad = 1;
+					}
+				}
+				if (!bad && mem_count > 0) {
+					int within = 0;
+					for (r = 0; r < mem_count; r++) {
+						if (blk >= mem_addr[r] &&
+						    blk + 0x4000000ul >= blk &&
+						    blk + 0x4000000ul <= mem_addr[r] + mem_size[r])
+							within = 1;
+					}
+					if (!within) {
+						jump = blk + 0x200000ul;
+						bad = 1;
+					}
+				}
+				if (!bad)
+					break;
+				if (jump <= blk)
+					jump = blk + 0x200000ul;
+				blk = jump;
+				if (blk > guard_limit)
+					die("no placement for 64MiB block");
+			}
+			if (iter >= 128)
+				die("placement search did not converge");
+			block_base = blk;
 			phex("shim: VA-tagged ELF block_base=0x", block_base);
+			phex(" mem_ranges=", (unsigned long)mem_count);
+			phex(" resv_ranges=", (unsigned long)resv_count);
 			uart_puts("\r\n");
 		}
 
@@ -385,6 +687,10 @@ walker_done:
 			src1 = src0 + p_filesz;
 			if (ranges_overlap(dest0, dest1, dtb_pa, dtb_end))
 				die_overlap("segment destination vs DTB");
+			if (kernel_dtb_pa != dtb_pa &&
+			    ranges_overlap(dest0, dest1, kernel_dtb_pa,
+					   kernel_dtb_end))
+				die_overlap("segment destination vs DTB copy");
 			/* Dest may sit in ramdisk only past this segment's
 			 * own source end, and must not hit a later source. */
 			if (ranges_overlap(dest0, dest1,
@@ -481,7 +787,7 @@ walker_done:
 					clean_dcache(dst, dst + p_memsz);
 				}
 			}
-			clean_dcache(dtb_pa, dtb_end);
+			clean_dcache(kernel_dtb_pa, kernel_dtb_end);
 			__asm__ volatile("dsb sy" ::: "memory");
 			__asm__ volatile("ic ialluis" ::: "memory");
 			__asm__ volatile("dsb sy" ::: "memory");
@@ -497,12 +803,71 @@ walker_done:
 				phex(" DAIF=0x", daif);
 				uart_puts("\r\n");
 			}
+			/*
+			 * C.11: on real taimen DTBs, self-enable the BLSP2
+			 * UART2 core clock + BLSP2 AHB vote in GCC before
+			 * jumping, so early console does not rely solely
+			 * on firmware-left clocks.  No-op on QEMU virt
+			 * (no GCC node in its DTB).  Registers: UART2
+			 * apps enable 0x29004 BIT0, vote 0x52004 BIT15,
+			 * RCG CMD 0x2900c ROOT_EN BIT1 (research/c10-*).
+			 */
+			if (gcc_base != 0 && gcc_size >= 0x52008ul) {
+				/* 32-bit MMIO only: offsets are 4-mod-8, a
+				 * 64-bit RMW would fault (G7 finding). */
+				volatile unsigned int *p;
+				p = (volatile unsigned int *)(gcc_base + 0x29004ul);
+				*p |= 1U;
+				p = (volatile unsigned int *)(gcc_base + 0x52004ul);
+				*p |= (1U << 15);
+				p = (volatile unsigned int *)(gcc_base + 0x2900cul);
+				*p |= (1U << 1);
+				uart_puts("shim: GCC BLSP2 UART clocks poked\r\n");
+			}
+			/*
+			 * C.12 diagnostics: record boot-stage data into the
+			 * ramoops carveout when the DTB provides one (taimen
+			 * does; QEMU virt does not -> skipped).  Survives
+			 * warm reset only; never written outside the
+			 * validated reserved range.
+			 */
+			if (ramoops_addr != 0 && ramoops_size >= 40 &&
+			    (ramoops_addr & 7ul) == 0 &&
+			    (mem_count == 0 || ({ int wmin = 0, ri; for (ri = 0; ri < mem_count; ri++) if (ramoops_addr >= mem_addr[ri] && ramoops_addr + 40 <= mem_addr[ri] + mem_size[ri]) wmin = 1; wmin; }))) {
+				volatile unsigned long *dp =
+				    (volatile unsigned long *)ramoops_addr;
+				dp[0] = 0x5441494dUL;	/* "TAIM" */
+				dp[1] = block_base;
+				dp[2] = esym;
+				dp[3] = kernel_dtb_pa;
+				dp[4] = load_dst(entry, block_base);
+				uart_puts("shim: diag record -> ramoops\r\n");
+			}
+			/*
+			 * C.13 FB0: independent visual heartbeat.  If the
+			 * DTB reserves a splash framebuffer, paint the
+			 * first-row origin pixels white (stride-independent
+			 * for x<64 at row 0 in any 24/32bpp layout).  No-op
+			 * on QEMU virt (no splash region).  Best-effort:
+			 * display may be powered off or UBWC-tiled, in
+			 * which case this simply has no visible effect.
+			 */
+			if (splash_addr != 0 && splash_size >= 256) {
+				volatile unsigned int *fb =
+				    (volatile unsigned int *)splash_addr;
+				unsigned long k;
+				for (k = 0; k < 64; k++)
+					fb[k] = 0x00ffffffU;
+				uart_puts("shim: FB0 splash dots written\r\n");
+			}
 			uart_puts("shim: jumping to kernel\r\n");
 
 			/*
-			 * x0=esym, x1=0, x2=dtb_pa, branch to entry at
-			 * current EL.  Load entry via pointer first so
-			 * the arg moves cannot clobber the operands.
+			 * x0=esym, x1=0, x2=kernel_dtb_pa (scratch copy
+			 * in VA mode, original in physical mode), branch
+			 * to entry at current EL.  Load entry via
+			 * pointer first so the arg moves cannot clobber
+			 * the operands.
 			 */
 			{
 				unsigned long entry_pa =
@@ -517,7 +882,7 @@ walker_done:
 					"mov x30, xzr\n\t"
 					"br x9\n"
 					:: "r"(&entry_pa), "r"(esym),
-					   "r"(dtb_pa)
+					   "r"(kernel_dtb_pa)
 					: "x0", "x1", "x2", "x9", "x29", "x30",
 					  "memory");
 			}

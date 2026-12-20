@@ -234,7 +234,22 @@ def sniff_payload(data: bytes) -> dict:
         info["compression"] = "none"
         info["arm64_image"] = True
         info["text_offset"] = hex(struct.unpack_from("<Q", data, 8)[0])
-        info["image_size"] = hex(struct.unpack_from("<Q", data, 16)[0])
+        image_size = struct.unpack_from("<Q", data, 16)[0]
+        info["image_size"] = hex(image_size)
+        # Raw Image-dtb pattern: an FDT appended immediately after the
+        # header-declared image_size bytes. (image_size=0 placeholders,
+        # e.g. the shim header, cannot use this and fall through to
+        # the trailing-header heuristic below.)
+        if (
+            0 < image_size < len(data)
+            and len(data) - image_size >= 8
+            and struct.unpack_from(">I", data, image_size)[0] == DTB_MAGIC
+        ):
+            info["appended_dtb"] = True
+            info["appended_dtb_totalsize"] = struct.unpack_from(
+                ">I", data, image_size + 4
+            )[0]
+            info["appended_dtb_size"] = len(data) - image_size
         if len(data) >= 8 and struct.unpack_from(">I", data[-8:-4], 0)[0] == DTB_MAGIC:
             info["trailing_dtb_header_near_end"] = True
     else:

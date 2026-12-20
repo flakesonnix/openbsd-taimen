@@ -1,0 +1,105 @@
+# CI for openbsd-taimen (Pixel 2 XL / taimen).
+#
+# What runs here:
+#   host-tests  Python unit tests + host-only backup-doc verification
+#               (factory-archive SHA check is --skip-sha in CI: the
+#               proprietary factory zip is never committed to git and
+#               is verified on the durable host copy instead,
+#               see docs/unlock-decision.md D.5).
+#   shim-qemu   Freestanding shim build with the distro AArch64 cross
+#               compiler (CROSS=aarch64-linux-gnu-; the Makefile also
+#               supports aarch64-none-elf-/aarch64-unknown-linux-gnu-
+#               under Nix) plus QEMU regression cases 3+4 (synthetic
+#               physical + VA-tagged payloads through the shim).
+#
+# What deliberately does NOT run here (host-local evidence only):
+#   - QEMU case 5 (real TAIMENRD bsd.rd): built in the OpenBSD VM on
+#     mireo, artifact not in git.
+#   - tools/verify_patches.sh: needs a pristine OpenBSD 8.0 sys
+#     tarball, which is host-local (/tmp/opencode_a1/sys.tar.gz).
+#   - Any adb/fastboot/device step: CI never touches hardware.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-tests:
+    name: Host tests (python + backup docs)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python unit tests
+        run: python3 -m unittest discover -s tests
+
+      - name: Backup verification (host-only, factory SHA skipped)
+        run: bash tools/verify_backup.sh --skip-sha
+
+      - name: Shell script syntax check
+        run: bash -n tools/*.sh tests/*.sh
+
+  shim-qemu:
+    name: Shim build + QEMU regression (cases 3+4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install cross compiler, dtc and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu make \
+            device-tree-compiler qemu-system-arm
+
+      - name: Build shim (TEST_HARNESS)
+        run: |
+          make -C boot clean
+          make -C boot TEST_HARNESS=1 CROSS=aarch64-linux-gnu-
+          ls -l boot/shim.elf boot/shim.bin boot/shim-image.bin
+
+      # tests/run_qemu_regression.sh builds its synthetic payload with
+      # aarch64-none-elf-gcc by that exact name (or via Nix). The
+      # payload is freestanding, so the distro cross compiler under
+      # that name is sufficient here.
+      - name: Expose cross compiler as aarch64-none-elf-gcc
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -s "$(command -v aarch64-linux-gnu-gcc)" \
+            "$RUNNER_TEMP/bin/aarch64-none-elf-gcc"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: QEMU regression cases 3+4
+        env:
+          RUN_CASES: "3 4"
+          QEMU_HARNESS_TIMEOUT: "30"
+        run: bash tests/run_qemu_regression.sh
+
+      - name: Upload shim binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: shim-${{ github.sha }}
+          path: |
+            boot/shim.elf
+            boot/shim.bin
+            boot/shim-image.bin
+          if-no-files-found: error
+          retention-days: 14

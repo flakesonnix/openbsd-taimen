@@ -3,9 +3,10 @@
 Welcome. This walkthrough takes you from a fresh checkout through
 four milestones — host tests pass (§1), the boot shim builds (§2),
 the shim boots a synthetic payload under QEMU (§3), and the shim boots
-a real stock OpenBSD `bsd.rd` (§4) — then points you at building your
-own TAIMEN kernel in the OpenBSD VM (§5). Nothing here touches a
-physical phone: no unlocking, no flashing (see `README.md`).
+a real stock OpenBSD `bsd.rd` (§4) — then points you at building the
+TAIMENRD ramdisk kernel (with its C.9 drivers) in the OpenBSD VM and
+booting the result under QEMU (§5). Nothing here touches a physical
+phone: no unlocking, no flashing (see `README.md`).
 
 Commands are copy-pasteable from the repo root unless they say
 otherwise. Where a command runs on mireo, you will see `ssh mireo …`;
@@ -174,7 +175,7 @@ You should see `bsd.rd SHA256 OK` (at the time of writing the file is
 explicitly pins the payload kind — without it, the script prefers
 `~/taimen-c3/bsd.rd.taimen` if present and otherwise falls back to
 stock with a `WARNING` (a PASS on that fallback proves stock, **not**
-TAIMENRD):
+TAIMENRD; for the TAIMENRD-built payload see §5):
 
 ```sh
 BSDRD=$HOME/taimen-c3/bsd.rd bash tests/run_taimenrd_boot.sh --dry-run
@@ -194,11 +195,43 @@ expected, and the script prints `PASS` when the three markers match.
 tests/run_qemu_regression.sh`, which defaults to
 `~/taimen-c3/bsd.rd`.)
 
-## 5. Build the TAIMEN kernel in the OpenBSD VM
+## 5. Build the TAIMENRD kernel in the OpenBSD VM, then boot it
 
 An OpenBSD kernel must be built by OpenBSD's own toolchain, so you
 build it inside a throwaway OpenBSD 8.0/arm64 VM on mireo. The full
-guide is **`tools/vm/README.md`**; the condensed version:
+guide is **`tools/vm/README.md`**; this section is the condensed
+C.9 version: drivers first, then the `TAIMENRD` kernel build, the
+`rdsetroot` ramdisk graft, and the QEMU boot of the result.
+
+**Drivers `TAIMENRD` carries (C.9).** All three are single-file
+FDT drivers in `kernel/`, installed into the guest tree by the
+patches in `patches/` (apply in order `0001` → `0002` → `0003`):
+
+| Config device | Repo file → guest tree file | Patch | What it is |
+|---|---|---|---|
+| `qc8998gcc*` | `kernel/qc8998gcc.c` → `sys/dev/fdt/qc8998gcc.c` | `0002-qcgcc8998.patch` | MSM8998 GCC clock provider (`qcom,gcc-msm8998`), enable-only v0: real branch enable for the 6 UART clocks + 2 BLSP AHB clocks, dummy no-op for other IDs, UART rates cached not programmed, no resets/GDSCs. Its header (`kernel/qc8998gcc.c`) has the full v0 scope. |
+| `qc8998tlmm*` | `kernel/qc8998tlmm.c` → `sys/dev/fdt/qc8998tlmm.c` (tag `qc8998tlmm_fdt`) | `0003-qctlmm8998.patch` | MSM8998 TLMM gpio/pinctrl v0 (`qcom,msm8998-pinctrl` only): `gpio_controller` plus a minimal pinctrl provider (`gpio` and `blsp_uart8_a` states only); GPIO interrupts are a clean ENOTSUP stub, no interrupt-controller registered. |
+| `qcuartdm*` | `kernel/qcuartdm.c` → `sys/dev/fdt/qcuartdm_fdt.c` | `0001-qcuartdm-driver.patch` | BLSP/QUPv2 UARTDM (`qcom,msm-uartdm-v1.4`): polled early console plus the C.9 tty wedge (`DV_TTY`, IRQ RX/TX with polled fallback), no DMA/BAM; baud stays at the firmware 115200 until GCC clock programming lands. `kernel/qcuartdm.h` is only the out-of-tree `qcuartdm_init_cons()` prototype — the patch folds everything into the one `.c` file, so the `.h` is not copied into the guest. |
+
+**Renamed-device note.** These two drivers were originally named
+`qcgcc8998` / `qctlmm8998` — the patch *filenames* above (and the
+patch preamble text) still say that. The device names were flipped
+to `qc8998gcc` / `qc8998tlmm` because `config(8)` rejects a device
+base name ending in a digit (the trailing digits parse as a unit
+number). The rename is all-or-nothing: cfdriver name, the
+`device`/`attach`/`file` lines in `files.fdt`, and the
+`qc8998gcc*`/`qc8998tlmm* at fdt? early 1` lines already in
+`kernel/TAIMEN` and `kernel/TAIMENRD` must agree — renaming only
+some of them breaks `config(8)` even though the C compiles. (The
+tlmm driver header still says `qc8998tlmm_fdt.c`; patch `0003`
+installs `sys/dev/fdt/qc8998tlmm.c` tagged `qc8998tlmm_fdt` —
+follow the patch destination in the commands below.)
+
+Then the condensed build (every step expanded in
+`tools/vm/README.md`, "Building kernels", its "TAIMENRD C.9 build
+recipe" subsection, and the "TAIMENRD + `rdsetroot`" summary
+there; the stock-`RAMDISK` proof build first is the same flow
+with `RAMDISK` swapped in):
 
 ```sh
 # from your checkout: put the VM script on mireo
@@ -217,36 +250,85 @@ cd ~/taimen-c3/repo
 ssh-key=~/taimen-c3/vm/id_vm_ed25519
 scp -P 2222 -i $ssh-key ~/taimen-c3/vm/sys.tar.gz taimen@localhost:/tmp/
 ssh -p 2222 -i $ssh-key taimen@localhost 'mkdir -p /tmp/taimen'
-scp -P 2222 -i $ssh-key kernel/qcuartdm.c kernel/TAIMEN \
-    patches/0001-qcuartdm-driver.patch taimen@localhost:/tmp/taimen/
+scp -P 2222 -i $ssh-key kernel/qcuartdm.c kernel/qc8998gcc.c \
+    kernel/qc8998tlmm.c kernel/TAIMENRD \
+    patches/0001-qcuartdm-driver.patch patches/0002-qcgcc8998.patch \
+    patches/0003-qctlmm8998.patch taimen@localhost:/tmp/taimen/
 ```
 
-Then build as root on the guest serial console (the script sends each
-quoted string as one line; long builds do **not** block — launch them
-detached to a log and poll, as `tools/vm/README.md` explains):
+Build as root on the guest serial console (the script sends each
+quoted string as one line; long builds do **not** block — the
+helper pumps ~3 s per command, so launch the real build detached
+to a log and poll it over ssh, and never pipe `make` to `head`;
+see the traps in `tools/vm/README.md`, "Root console"):
 
 ```sh
-# stock proof first:
 ~/taimen-c3/vm/build-openbsd-vm.sh --root-console \
   'mkdir -p /usr/obj/build && cd /usr/obj/build && tar -xzf /tmp/sys.tar.gz' \
-  'cd /usr/obj/build/sys/arch/arm64/conf && config RAMDISK' \
-  'cd ../compile/RAMDISK && make -j4 obj && make -j4'
-
-# then the taimen kernel with the qcuartdm driver:
-~/taimen-c3/vm/build-openbsd-vm.sh --root-console \
   'cd /usr/obj/build && patch -p1 < /tmp/taimen/0001-qcuartdm-driver.patch' \
+  'cd /usr/obj/build && patch -p1 < /tmp/taimen/0002-qcgcc8998.patch' \
+  'cd /usr/obj/build && patch -p1 < /tmp/taimen/0003-qctlmm8998.patch' \
   'cp /tmp/taimen/qcuartdm.c sys/dev/fdt/qcuartdm_fdt.c' \
-  'cp /tmp/taimen/TAIMEN sys/arch/arm64/conf/TAIMEN' \
-  'cd sys/arch/arm64/conf && config TAIMEN' \
-  'cd ../compile/TAIMEN && make -j4 obj && make -j4'
+  'cp /tmp/taimen/qc8998gcc.c sys/dev/fdt/qc8998gcc.c' \
+  'cp /tmp/taimen/qc8998tlmm.c sys/dev/fdt/qc8998tlmm.c' \
+  'cp /tmp/taimen/TAIMENRD sys/arch/arm64/conf/TAIMENRD' \
+  'cd sys/arch/arm64/conf && config TAIMENRD' \
+  'cd ../compile/TAIMENRD && make -j4 obj && make -j4'
 ```
 
-The result is the guest's `compile/TAIMEN/bsd`. For the ramdisk
-variant (`TAIMENRD` + `rdsetroot` graft producing
-`~/taimen-c3/bsd.rd.taimen` on mireo), follow the summary in
-`tools/vm/README.md` and the exact steps in `research/rdsetroot.md`
-§5. Power the guest off from the root console with `halt -p` when you
-are done.
+The result is the unstripped `obj/bsd` in the guest's
+`../compile/TAIMENRD` (the `rdsetroot` input — see
+`research/rdsetroot.md` §5.1). The `cp` lines above sync the three
+driver files with `kernel/` after the patches install them (and
+their `files.fdt`/`machdep.c` wiring); the patches also touch the
+stock `GENERIC` config, which this standalone-config build does
+not use.
+
+For the ramdisk graft, `sys.tar.gz` alone is not enough: building
+`mr.fs` needs the full `src.tar.gz` tree (`distrib/arm64/ramdisk/`),
+while `rdsetroot(8)` itself is the installed base tool
+(`/usr/sbin/rdsetroot` in the guest — use it, don't rebuild it).
+Follow the summary in `tools/vm/README.md` ("TAIMENRD + `rdsetroot`")
+and the exact commands in `research/rdsetroot.md` §5: check
+`rdsetroot -s obj/bsd` prints the capacity `12582912`
+(`MINIROOTSIZE=24576` in `kernel/TAIMENRD`), build `mr.fs` (do not
+let that rebuild the stock RAMDISK kernel; trim the Raspberry Pi
+`COPY` lines in the local `list` if those packages are absent),
+size-gate `mr.fs` against the capacity, then
+`cp -p bsd bsd.rd.taimen && rdsetroot -d bsd.rd.taimen mr.fs` and
+verify the round-trip (`rdsetroot -s`, `rdsetroot -x` + `cmp` the
+prefix, identical `wc -c`). **Never strip** `bsd.rd.taimen` before
+verifying. On the host you can double-check with
+`tools/check_kernel_elf.py --require-rd bsd.rd.taimen` and
+`tools/extract_mrfs.py bsd.rd.taimen /tmp/taimen-mrfs.out` (both
+used in `research/rdsetroot.md` §5.4). Copy the result back to
+mireo as `~/taimen-c3/bsd.rd.taimen` (outside the VM dir); that
+host path is what the boot script consumes. Power the guest off
+from the root console with `halt -p` when you are done.
+
+**Boot the new `bsd.rd.taimen` under QEMU.** The guest is not
+needed again: QEMU boots run on mireo (system
+`qemu-system-aarch64`, §0/§4), through the shim. Pin the payload
+explicitly with `BSDRD` (its basename contains "taimen", so the
+script expects the `OpenBSD 8.0 (TAIMEN` version marker):
+
+```sh
+BSDRD=$HOME/taimen-c3/bsd.rd.taimen bash tests/run_taimenrd_boot.sh --dry-run
+BSDRD=$HOME/taimen-c3/bsd.rd.taimen bash tests/run_taimenrd_boot.sh
+
+# on mireo:
+ssh mireo 'cd ~/taimen-c3/repo && BSDRD=$HOME/taimen-c3/bsd.rd.taimen bash tests/run_taimenrd_boot.sh'
+```
+
+`PASS` means the serial log shows that version marker,
+`root on rd0a`, and `Welcome to the OpenBSD/arm64 8.0 installation
+program.` — the same three-marker contract as the stock boot in
+§4. Without `BSDRD` the script auto-selects
+`~/taimen-c3/bsd.rd.taimen` if present, but otherwise falls back
+to stock `bsd.rd` with a `WARNING` (that `PASS` would prove stock
+only, not TAIMENRD — hence pin it). As in §4, a full run burns the
+whole `TAIMENRD_TIMEOUT` (default 240 s) and the harness `rc=124`
+timeout kill at the installer prompt is expected, not a failure.
 
 ## 6. Where things live
 
@@ -256,8 +338,8 @@ are done.
 | `tools/` | Host-side helpers: `qemu_harness.sh` (QEMU runner), `bootimg_info.py`, `mkbootimg_v0.py`, `fdt_check.py`, `memcheck.py`, `check_taimen_fdt.py`, `check_kernel_elf.py`, `extract_mrfs.py`, `make_virt_fixture.py`. |
 | `tools/vm/` | OpenBSD build VM: `build-openbsd-vm.sh`, `autoinstall.conf`, `README.md`. |
 | `tests/` | `test_*.py` unit tests, `run_qemu_regression.sh` (cases 1–5), `run_taimenrd_boot.sh`, `el2_run.sh`, `el2_taimenrd_run.sh`, `build_bootimg_e2e.sh`, `taimenrd_expect.py`, synthetic payload (`payload.S`/`payload.ld`) and boot-log fixtures in `tests/fixtures/`. |
-| `kernel/` | Kernel configs `TAIMEN` and `TAIMENRD`, plus the `qcuartdm` UARTDM console driver (`qcuartdm.c`/`.h`). |
-| `patches/` | `0001-qcuartdm-driver.patch` — the upstream-ready form of the driver. |
+| `kernel/` | Kernel configs `TAIMEN` and `TAIMENRD`, plus the C.9 drivers: `qcuartdm.c`/`.h` (UARTDM console + tty), `qc8998gcc.c` (GCC clocks), `qc8998tlmm.c` (TLMM gpio/pinctrl). |
+| `patches/` | `0001-qcuartdm-driver.patch` (qcuartdm), `0002-qcgcc8998.patch` (qc8998gcc), `0003-qctlmm8998.patch` (qc8998tlmm) — apply in order 0001 → 0002 → 0003 (see §5 renamed-device note). |
 | `docs/` | Design and status docs; start with `boot-shim.md`, then `bringup-roadmap.md`. (This file is `docs/getting-started.md`.) |
 | `research/` | Deep-dive notes behind the docs (OpenBSD 8.0 ABI, DTB analysis, `rdsetroot`, bootargs handling, …). |
 | `device/` | Read-only hardware reports from the real phone (`hardware-report.md`, `device-tree/`). |

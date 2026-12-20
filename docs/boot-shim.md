@@ -218,6 +218,78 @@ Own kernel + own ramdisk system through the shim to the installer:
   `research/uartdm-attach-test.md`: stdout-pointing UARTDM on wrong
   window hangs in unbounded cnputc spin), GCC clocks/TLMM (C.9).
 
+## Phase C.9 — Qualcomm clocks/pins/UARTDM tty (built, QEMU-boot-verified)
+
+50-agent round + lead integration. Kernel now carries:
+
+- `qc8998gcc` (GCC MSM8998): stage-2 RCG programming for BLSP UART
+  sources (Linux table-verified), hashed factory clock-ID translation
+  (`0x1e1965a3`→69 UART2-apps, `0x8f283c1d`→54, `0xc3298bd7`→53,
+  `0x8caa5b4f`→37), dummy-enable elsewhere. NOTE device name must not
+  end in a digit (config(8) `getdevbase`) — hence `qc*8998` names.
+- `qc8998tlmm` (TLMM): 150-GPIO controller + pinctrl for
+  `blsp_uart8_a` console pins, interrupts (KPSS target=3).
+- `qcuartdm` tty wedge: cdevsw/termios, IRQ RX + polled TX fallback,
+  bounded polls (100k), 115200 only via firmware CSR until GCC rates
+  are trusted; early console unchanged (`research/c9-tty-review.md`).
+- Shim: VA-mode DTB copy-to-scratch + stdout-path patch (physical
+  mode unchanged, QEMU fixtures still pass).
+- Patches apply sequentially 0001→0005 on pristine 8.0
+  (`tools/verify_patches.sh`); TAIMEN/TAIMENRD gained
+  `qc8998gcc*`/`qc8998tlmm* … early 1` (attach-order load-bearing).
+
+VM build with final repo artifacts PASS: `bsd.rd.taimen` 15,857,249 B,
+SHA256 `48afe99a…2b98c`; EL1 shim boot → installer PASS
+(`tests/fixtures/taimenrd-c9-boot.log`), drivers correctly absent on
+virt DTB. Host tests 33+. Next: ABL probes (unlock decision), GCC
+clock programming on HW, USB host (DWC3 compat patch 0004 ready).
+
+## Phase C.11 — pre-unlock engineering (verified host-side)
+
+- UARTDM now calls `clock_enable_all()` at attach (GCC provider,
+  hashed-ID translated); early console before autoconf still relies
+  on firmware clocks (provider not yet registered — documented).
+- Shim VA placement now parses `/memory` + `/reserved-memory`
+  `no-map` ranges and searches for a disjoint 2 MiB-aligned 64 MiB
+  block; on QEMU virt (no reserved ranges) placement is unchanged
+  (cases 3+4 re-PASS). Shim also pokes GCC BLSP2 UART2 + AHB-vote +
+  ROOT_EN before jump when a GCC node is present in DTB (no-op on
+  QEMU) — `research/usb-c-serial.md` F1–F16 covers failure modes.
+- GCC ROOT_EN split-refcount unified (SRC + gated share one count);
+  baud tolerance truncation fixed (76800 no longer programs).
+- Recovery dry-run PASS host-side; backup remains owner-side 0/50.
+- Recommendation remains **NO-GO** for unlock (ABL probes pending).
+  Details: `docs/c10-hardware-preflight.md`, `docs/uartdm-bringup.md`.
+
+## Phase C.12 — serial-free bring-up (USB gadget path)
+
+No Cereal/UART/SBU prerequisite: first hardware boot debug channel
+is USB CDC ACM over a normal USB-C cable.
+
+- OpenBSD 8.0 has **no** USB device-mode framework (host-only);
+  `kernel/qcdwc3dev.c` is a new minimal polled DWC3 peripheral
+  driver (EP0 enumeration + CDC ACM tty, HS-only, bounded waits,
+  `dr_mode=peripheral` gate so xHCI host keeps the node otherwise).
+  Descriptors byte-verified (`tests/test_cdc_acm_desc.py`); EP
+  mapping phys OUT4/IN5/NOTIFY3, DALEPENA RMW, line-coding length
+  gate, TX ring offsets — all review-fixed (G6).
+- QEMU 11.1.2 cannot emulate DWC3 peripheral (Versal wrapper is
+  host xHCI) — validation is host descriptor/protocol tests +
+  clean-skip on virt + VM build. **HW-unverified.**
+- Shim: reserved-memory-aware placement + GCC poke (C.11) plus
+  ramoops diagnostic record (warm-reset only, guarded writes).
+- Framebuffer fallback ladder FB0–FB2 documented
+  (`research/c12-framebuffer.md`); USB networking (ECM) planned,
+  SSH via `192.168.77.2` after NET2 (`docs/usb-networking.md`).
+- Final artifact: `bsd.rd.taimen` 15,860,051 B, SHA256
+  `73155983…4840`; EL1 QEMU boot PASS
+  (`tests/fixtures/taimenrd-c12-boot.log`).
+- Docs: `docs/serial-free-bringup.md`, `docs/msm8998-usb-device-mode.md`,
+  `docs/usb-cdc-acm.md`, `docs/usb-networking.md`,
+  `docs/usb-debugging.md`, `docs/serial-free-hardware-test.md`.
+  Cereal/UARTDM remain optional fallback only.
+- Unlock remains NO-GO (backup 0/50, ABL probes pending).
+
 ## Phase C.3 implementation status (15-agent parallel build, verified)
 
 Host prototype built with `aarch64-none-elf-` GCC (nixpkgs

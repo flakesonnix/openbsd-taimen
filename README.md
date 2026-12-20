@@ -1,11 +1,14 @@
 # OpenBSD on Google Pixel 2 XL (taimen)
 
-> **Status: Phase C.8 — host-verified in QEMU, no hardware work yet.**
-> The boot shim and an OpenBSD kernel built from this repo boot under
-> QEMU. Nothing has run on a real phone: the bootloader is still locked,
-> nothing has been flashed, and unlocking (which erases user data) has
-> not been authorized. See [What does NOT work yet](#what-does-not-work-yet)
-> and the [safety rules](#safety-rules-binding).
+> **Status: Phase C.12 in progress — DWC3 gadget/CDC ACM driver written
+> and VM-built; inert on QEMU `virt`, hardware-unverified.**
+> The boot shim and TAIMEN OpenBSD kernels built from this repo boot under
+> QEMU. C.12 adds a DWC3 peripheral gadget + CDC ACM tty
+> (`kernel/qcdwc3dev.c`, below) so the primary debug path is serial-free:
+> an ordinary USB-C data cable, with UARTDM/cereal only as an optional
+> fallback. Nothing has run on a real phone: bootloader locked, nothing
+> flashed, unlocking not authorized.
+> See [What does NOT work yet](#what-does-not-work-yet) and [safety rules](#safety-rules-binding).
 
 ## What is this
 
@@ -62,6 +65,24 @@ QEMU `virt`), with serial logs and exact commands recorded in the repo:
   `tests/fixtures/taimenrd-qemu-boot.log`,
   `tests/fixtures/taimenrd-qemu-el2.log`,
   `tests/fixtures/taimenrd-expect.log`, `docs/boot-shim.md` §C.8.
+- [ ] **C.9 drivers written; VM build pending lead verification** —
+  enable-only MSM8998 GCC clock provider (`kernel/qc8998gcc.c`,
+  `patches/0002-qcgcc8998.patch`), MSM8998 TLMM gpio/pinctrl v0
+  (`kernel/qc8998tlmm.c`, `patches/0003-qctlmm8998.patch`), and a
+  UARTDM tty wedge on top of the polled console (`kernel/qcuartdm.c`,
+  updated `patches/0001-qcuartdm-driver.patch`); `TAIMEN`/`TAIMENRD` list
+  all three. Patch headers record apply-checks only — no tree build yet. See `research/c9-review.md`.
+- [ ] **C.12 serial-free DWC3 gadget/CDC ACM driver written + VM-built;
+  hardware-unverified** — DWC3 peripheral (device-mode) gadget + CDC ACM
+  tty (`kernel/qcdwc3dev.c`, `patches/0006-qcdwc3dev.patch`, wired into
+  `kernel/TAIMEN`/`TAIMENRD`) makes an ordinary USB-C data cable the
+  primary debug console: no cereal/USB-C debug cable, UART adapter, or
+  SBU1/SBU2 wiring needed. Inert on QEMU `virt` (no DWC3 to attach to),
+  not yet run on hardware. Evidence:
+  `tests/fixtures/taimenrd-c12-boot.log`,
+  `tests/test_cdc_acm_desc.py`, `research/c12-cdc-acm.md`. UARTDM/cereal
+  (`kernel/qcuartdm.c`) remains optional fallback only — see
+  `docs/hardware-test-plan.md` and `docs/phase-d-plan.md`.
 - [x] **Stock boot image fully decoded offline** — header format,
   LZ4/GZIP fields, DTBO entries, cmdline; host tools parse and rebuild
   it. Evidence: `tools/bootimg_info.py`, `tools/mkbootimg_v0.py`,
@@ -78,16 +99,20 @@ bootloader version, slot `_b`, locked state — see
   cache state, and accepted kernel-field codec (gzip/LZ4/raw) are
   unprobed — the probe plan is written but gated on an explicit unlock
   decision: [`docs/hardware-test-plan.md`](docs/hardware-test-plan.md).
-- [ ] **The `qcuartdm` kernel driver is untested on real UARTDM
-  hardware.** QEMU `virt` has no MSM serial port, so it skips cleanly
-  there. It also assumes the UART clock is left running by firmware;
-  proper GCC clock/TLMM support is upcoming work.
+- [ ] **C.9 drivers (GCC, TLMM, UARTDM tty) are not yet VM-built or
+  hardware-tested.** They are written and patch-prepared (above), but
+  the lead `config TAIMEN`/`TAIMENRD` arm64 build is still pending, and
+  QEMU `virt` has no MSM serial/GCC/TLMM hardware to exercise them
+  against. The tty still runs at firmware-fixed 115200n8 (no DMA/BAM,
+  no modem pins); GCC is enable-only and TLMM v0 has no usable GPIO
+  interrupts yet.
 - [ ] **No root filesystem on the TAIMEN kernel yet** — it stops at
   `root device:` (expected for its current config; the stock `bsd.rd`
   installer prompt is the demo path above).
-- [ ] **No device drivers beyond early console** — storage (UFS),
-  USB, GPIO/clocks, display, touch, Wi-Fi, audio, GPU, SMP are all
-  future milestones (`docs/bringup-roadmap.md` M4–M6).
+- [ ] **No device drivers beyond early console + written C.9/C.12 drafts**
+  — storage (UFS), USB host, display, touch, Wi-Fi, audio, GPU, SMP are
+  all future milestones (`docs/bringup-roadmap.md` M4–M6); the C.12 DWC3
+  gadget is written/VM-built above but hardware-unverified.
 - [ ] **Shim device gaps** — DTB is patched in place (bootargs only),
   not copied to scratch with `stdout-path` fixup; ABL payload
   classification depends on the probes above.
@@ -126,8 +151,8 @@ Development shell (adb/fastboot/dtc/qemu, read-only diagnostics):
 | Path | What is in it |
 |---|---|
 | `boot/` | Freestanding AArch64 boot shim (entry, ELF loader, UART) + its README |
-| `kernel/` | OpenBSD kernel work: `TAIMEN` config, `qcuartdm` UARTDM console driver |
-| `patches/` | Upstream-ready patch queue (currently the `qcuartdm` driver patch) |
+| `kernel/` | OpenBSD kernel work: `TAIMEN`/`TAIMENRD` configs; `qcuartdm` (console+tty), `qc8998gcc`, `qc8998tlmm`, `qcdwc3dev` (DWC3 gadget/CDC ACM) drivers |
+| `patches/` | Upstream-ready patch queue (`0001` qcuartdm, `0002` GCC, `0003` TLMM, `0006` DWC3 gadget/CDC ACM) |
 | `tools/` | Host tools: bootimg parser/builder, FDT checkers, QEMU harness, OpenBSD VM builder |
 | `tests/` | Python unit tests, QEMU regression runner, payload fixtures, boot logs |
 | `docs/` | Design docs: boot shim, hardware, boot process, device tree, driver matrix, roadmap |
@@ -136,6 +161,20 @@ Development shell (adb/fastboot/dtc/qemu, read-only diagnostics):
 
 Upstream OpenBSD source stays separate from this repo; Linux is a
 hardware reference only — drivers are written natively, not copied.
+
+## GitHub repo + branch/PR workflow
+
+Remote: [github.com/flakesonnix/openbsd-taimen](https://github.com/flakesonnix/openbsd-taimen)
+(`origin`, per `git remote -v`).
+
+- `main` is protected-ish: do not push feature work directly to it.
+- Work on a feature branch (e.g. `c9-gcc-tlmm`, `fix/shim-el2`), push
+  it, and open a pull request into `main`; get the PR reviewed/merged
+  there rather than committing straight to `main`.
+- Tag verified milestones on `main` (e.g. `v0.1-c8-taimenrd` for C.8);
+  do not tag unverified/wip states as milestones.
+- Keep each branch/PR scoped to one phase or fix, with its build/test
+  evidence recorded (see `docs/boot-shim.md` phase notes).
 
 ## Safety rules (binding)
 
@@ -159,13 +198,14 @@ hardware reference only — drivers are written natively, not copied.
 ## Where to go next
 
 - [`docs/boot-shim.md`](docs/boot-shim.md) — shim design spec and the
-  phase-by-phase verified evidence (C.2–C.7).
+  phase-by-phase verified evidence (C.2–C.12; C.12 gadget VM-built,
+  hardware-unverified).
 - [`docs/hardware-test-plan.md`](docs/hardware-test-plan.md) — the
   gated first-on-device probe sequence (P1/P2/P0 codec probes).
 - [`docs/bringup-roadmap.md`](docs/bringup-roadmap.md) — milestones
   M0–M7 from research to upstream submission.
-- `docs/getting-started.md` — planned newcomer guide; not written yet.
-  Until then, this README plus `boot/README.md` are the quickstart.
+- [`docs/getting-started.md`](docs/getting-started.md) — newcomer guide;
+  plus this README and `boot/README.md` for the quickstart.
 
 ## License
 

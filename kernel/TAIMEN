@@ -119,7 +119,12 @@ vioscsi*	at virtio?
 # Trimmed: GENI qcuart/qciic/qcgpio (8998 predates GENI; no
 # match), qcdwusb USB host, qcaoss/qcpas/qcpdc/qcipcc (other
 # SoCs), and the ACPI variants.  qcuartdm is NEW (below).
+qc8998gcc*	at fdt? early 1
+qc8998tlmm*	at fdt? early 1
 qcuartdm*	at fdt?		# NEW: kernel/qcuartdm.c (needs files.fdt entry)
+qcdwc3dev*	at fdt?		# NEW: DWC3 peripheral + CDC ACM (C.12)
+qcdwusb*	at fdt?		# USB wrapper glue (clocks/power for DWC3)
+qcqusb2phy*	at fdt?	# QUSB2 HS PHY
 qcuart*		at fdt?
 amluart*	at fdt?
 cduart*	at fdt?

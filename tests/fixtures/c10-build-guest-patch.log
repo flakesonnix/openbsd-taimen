@@ -1,0 +1,608 @@
+==> taimenrd-c9 guest build start: Sun Dec 20 07:38:43 CET 2026 jobs=4
+uid=0(root) gid=0(wheel) groups=0(wheel), 2(kmem), 3(sys), 4(tty), 5(operator), 20(staff), 31(guest)
+OpenBSD taimen-vm.my.domain 8.0 GENERIC.MP#122 arm64
+==> fresh extract sys.tar.gz -> /usr/obj/build
+==> patch -p1 in /usr/obj/build
+==> patch -p1 < /tmp/taimen-c9/patches/0001-qcuartdm-driver.patch
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|QCUARTDM polled-console driver for OpenBSD 8.0 arm64 (Phase C.6/A1)
+|====================================================================
+|Base: OpenBSD 8.0 sys.tar.gz from
+|  https://cdn.openbsd.org/pub/OpenBSD/8.0/sys.tar.gz
+|  SHA256(sys.tar.gz) = 964b1aed7839b86f4e010a0fdd03dcd409e6f569e69fe85f95e5fceb740c2aaf
+|  (note: there is no .../8.0/arm64/sys.tar.gz; the sys tree is
+|   arch-independent and published once at the 8.0 top level;
+|   .../8.0/arm64/ contains only install sets/kernels)
+|Verified against 8.0 sys/dev/fdt/{qcuart_fdt,com_fdt,pluart_fdt}.c,
+|sys/arch/arm64/arm64/machdep.c consinit(), sys/arch/arm64/include/
+|{fdt,bus,cpu}.h, sys/dev/ofw/{fdt,openfirm,ofw_pinctrl}.h,
+|sys/dev/cons.h, sys/sys/device.h and sys/dev/ic/qcuart{,var}.{c,h}.
+|NOT tree-compiled (no config(8) run, no arm64 codegen/link).
+|Linux-host syntax check only: gcc -fsyntax-only against the real
+|8.0 headers (-nostdinc -D_KERNEL, machine -> arm64/include)
+|passes; plus a stub-header object compile.  Inline asm is not
+|assembled on an x86_64 host.  See task report.
+|
+|Apply from the src root that contains sys/ with:  git apply -p1
+|(or patch -p1).  Hunks, in order:
+|
+|  1. sys/dev/fdt/qcuartdm_fdt.c   NEW single-file folded driver
+|     (polled console only; register map/softc folded in, no
+|     dev/ic split, no in-tree header; == kernel/qcuartdm.c in
+|     this repository).  Copyright line is a TODO placeholder:
+|     replace with the real contributor name/address before any
+|     upstream submission.
+|  2. sys/dev/fdt/files.fdt        `device qcuartdm' +
+|     `attach qcuartdm at fdt with qcuartdm_fdt' + file line,
+|     immediately after the qcuart block.  The `with' suffix is
+|     why the cfattach is named qcuartdm_fdt_ca in the driver.
+|  3. [SEPARATE HUNK -- A3 territory] sys/arch/arm64/arm64/machdep.c
+|     consinit(): declare + call qcuartdm_init_cons() after
+|     qcuart_init_cons().  REQUIRED for early console; without it
+|     fdt_find_cons() is never probed for UARTDM and only the
+|     attach()-time fallback in the driver can run.  May be split
+|     out and applied by A3 instead.
+|  4. [SEPARATE HUNK -- GENERIC] sys/arch/arm64/conf/GENERIC:
+|     `qcuartdm* at fdt?' after `qcuart* at fdt?'.  REQUIRED for
+|     link consistency if hunk 3 is applied: machdep.c calls
+|     qcuartdm_init_cons() unconditionally (as it does for every
+|     other *_init_cons in 8.0, all of which are in GENERIC), and
+|     files.fdt only compiles qcuartdm_fdt.c when the device is
+|     configured.  A TAIMEN config (A4) derived from GENERIC must
+|     not add a second qcuartdm line.  May be split out.
+|
+|====================================================================
+|
+|C.6 UPDATE (lead, 2026-12-19): driver now tree-BUILDS in OpenBSD 8.0
+|arm64 VM on mireo (qcuartdm_fdt.o linked into TAIMEN bsd; see
+|tools/vm/build-openbsd-vm.sh). H1 review fix included: attach() now
+|resolves stdout-path via fdt_find_cons() itself when the consinit()
+|hook never ran (fallback was dead code). TAIMEN config must keep the
+|consinit-probed UART drivers (amluart/cduart/exuart/imxuart/mvuart/
+|qcuart/pluart/simplefb) or machdep fails to link; see kernel/TAIMEN.
+|The 'NOT tree-compiled' note below is superseded by this update.
+|
+|C.9 UPDATE (lead, 2026-12-20): driver gained tty wedge (DV_TTY,
+|cdevsw, IMR/ISR interrupt RX/TX, polled fallback; see
+|research/uartdm-tty-test.md for baud gate: only 115200 via firmware
+|CSR until GCC clock programming lands). GCC/TLMM drivers follow in
+|0002/0003 (apply in order 0001 -> 0002 -> 0003). This patch set is
+|VM-build-verified at C.9 integration; see docs/boot-shim.md.
+|
+|diff --git a/sys/arch/arm64/arm64/machdep.c b/sys/arch/arm64/arm64/machdep.c
+|index c9656eb..52ac47f 100644
+|--- a/sys/arch/arm64/arm64/machdep.c
+|+++ b/sys/arch/arm64/arm64/machdep.c
+--------------------------
+Patching file sys/arch/arm64/arm64/machdep.c using Plan A...
+Hunk #1 succeeded at 192.
+Hunk #2 succeeded at 213.
+Hmm...  The next patch looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|diff --git a/sys/arch/arm64/conf/GENERIC b/sys/arch/arm64/conf/GENERIC
+|index d0e34fe..8ffa867 100644
+|--- a/sys/arch/arm64/conf/GENERIC
+|+++ b/sys/arch/arm64/conf/GENERIC
+--------------------------
+Patching file sys/arch/arm64/conf/GENERIC using Plan A...
+Hunk #1 succeeded at 363.
+Hmm...  The next patch looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|diff --git a/sys/dev/fdt/files.fdt b/sys/dev/fdt/files.fdt
+|index 630da9e..dcad303 100644
+|--- a/sys/dev/fdt/files.fdt
+|+++ b/sys/dev/fdt/files.fdt
+--------------------------
+Patching file sys/dev/fdt/files.fdt using Plan A...
+Hunk #1 succeeded at 756.
+Hmm...  The next patch looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|diff --git a/sys/dev/fdt/qcuartdm_fdt.c b/sys/dev/fdt/qcuartdm_fdt.c
+|new file mode 100644
+|index 0000000..5ebb732
+|--- /dev/null
+|+++ b/sys/dev/fdt/qcuartdm_fdt.c
+--------------------------
+(Creating file sys/dev/fdt/qcuartdm_fdt.c...)
+Patching file sys/dev/fdt/qcuartdm_fdt.c using Plan A...
+Empty context always matches.
+Hunk #1 succeeded at 1.
+done
+==> patch -p1 < /tmp/taimen-c9/patches/0002-qcgcc8998.patch
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|QCGCC8998 MSM8998 GCC driver for OpenBSD 8.0 arm64 (Phase C.9)
+|====================================================================
+|Base: OpenBSD 8.0 sys.tar.gz from
+|  https://cdn.openbsd.org/pub/OpenBSD/8.0/sys.tar.gz
+|  SHA256(sys.tar.gz) = 964b1aed7839b86f4e010a0fdd03dcd409e6f569e69fe85f95e5fceb740c2aaf
+|Verified against pristine 8.0 sys/dev/fdt/files.fdt (blob 630da9e,
+|same as in 0001) and sys/arch/arm64/conf/GENERIC (blob d0e34fe,
+|same as in 0001).  Pristine 8.0 has NO qcgcc driver/block at all
+|(the upstream qcgcc.c for "qcom,x1e80100-gcc" landed later; see
+|the driver header), so the new block/line are placed after the
+|qcdwusb (qc*) block/line -- the alphabetical neighbour where a
+|qcgcc block belongs -- not literally "after qcgcc".
+|NOT tree-compiled (no config(8) run, no arm64 codegen/link;
+|git apply --check on a pristine mini-tree only, verified below).
+|This note is superseded only after a lead VM build of a config
+|including qcgcc8998, not by patch preparation alone (cf. the
+|C.6 update style in 0001).
+|
+|Driver source: == kernel/qcgcc8998.c in this repository at
+|generation time (359 lines, 13202 bytes,
+|SHA256 = c47ef6edd4c8d32e85c239b5c1ecc28e51b63f53a630f12916ecd4690e6c041e;
+|poll-checked stable across repeated reads -- regenerate this
+|patch if that file changes).  cfdriver name is qcgcc8998
+|(qcgcc8998_cd / qcgcc8998_ca, no `with' suffix in files.fdt, so
+|the default cfattach name applies and this coexists with the
+|later upstream qcgcc).  Matches "qcom,gcc-msm8998" and
+|"qcom,gcc-8998-v2".  Copyright line in the driver is a TODO
+|placeholder: replace with the real contributor name/address
+|before any upstream submission.
+|Enable-only v0 scope (8 real branch clocks, dummy no-op for all
+|other IDs, cached-not-programmed UART rates, no resets/GDSCs)
+|is documented in the driver header itself; not repeated here.
+|
+|Apply from the src root that contains sys/ with:  git apply -p1
+|(or patch -p1).  Hunks, in order:
+|  1. sys/arch/arm64/conf/GENERIC: `qcgcc8998* at fdt?' after
+|     `qcdwusb* at fdt?' (the `*' is the GENERIC convention for
+|     every qc* device and matches the driver's integration
+|     note; a TAIMEN config derived from GENERIC must not add
+|     a second qcgcc8998 line).
+|  2. sys/dev/fdt/files.fdt: `device qcgcc8998' +
+|     `attach qcgcc8998 at fdt' + file line, after the qcdwusb
+|     block (see the no-qcgcc-in-8.0 note above).
+|  3. sys/dev/fdt/qcgcc8998.c   NEW single-file driver
+|     (== kernel/qcuartdm.c-style folded single file; no
+|     separate header).
+|
+|Verified at generation (2026-12-20): git apply --check -p1
+|passes on a fresh pristine mini-tree extracted from the above
+|sys.tar.gz, the applied tree byte-matches the generation tree
+|(driver cmp-identical to kernel/qcgcc8998.c), and this patch
+|also applies cleanly (--check + apply) after
+|patches/0001-qcuartdm-driver.patch on the same pristine tree
+|(disjoint hunks; line offsets only).  No tree build was run.
+|
+|====================================================================
+|
+|diff --git a/sys/dev/fdt/qc8998gcc.c b/sys/dev/fdt/qc8998gcc.c
+|new file mode 100644
+|index 0000000..41c113b
+|--- /dev/null
+|+++ b/sys/dev/fdt/qc8998gcc.c
+--------------------------
+(Creating file sys/dev/fdt/qc8998gcc.c...)
+Patching file sys/dev/fdt/qc8998gcc.c using Plan A...
+Empty context always matches.
+Hunk #1 succeeded at 1.
+done
+==> patch -p1 < /tmp/taimen-c9/patches/0003-qctlmm8998.patch
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|QCTLMM8998 MSM8998 TLMM gpio/pinctrl driver for OpenBSD 8.0 arm64 (Phase C.9)
+|================================================================================
+|Base: OpenBSD 8.0 sys.tar.gz from
+|  https://cdn.openbsd.org/pub/OpenBSD/8.0/sys.tar.gz
+|  SHA256(sys.tar.gz) = 964b1aed7839b86f4e010a0fdd03dcd409e6f569e69fe85f95e5fceb740c2aaf
+|  (observed on /tmp/opencode_a1/sys.tar.gz; same hash as 0001. The
+|   generated hunks' index lines for GENERIC/files.fdt also match 0001's
+|   pristine blobs, d0e34fe/630da9e.)
+|Driver source: kernel/qctlmm8998.c in this repository (parallel agent G2,
+|present on disk at patch-prep time; SHA256 =
+|90614236fe2320af582b0eb7b455a02f67a0d81b933f1d668cc6809fbb01bc7e,
+|609 lines), copied VERBATIM as sys/dev/fdt/qctlmm8998.c -- no driver
+|code was fabricated or edited for this patch.  Actual names below are
+|taken from that file, not assumed:
+|  struct cfdriver qctlmm8998_cd = { NULL, "qctlmm8998", DV_DULL }
+|  const struct cfattach qctlmm8998_fdt_ca
+|    (qctlmm8998_fdt_match / qctlmm8998_fdt_attach)
+|so files.fdt uses `attach qctlmm8998 at fdt with qctlmm8998_fdt'.
+|Verified: `git apply --check' passes on a pristine mini-tree extracted
+|from sys.tar.gz (sys/dev/fdt/files.fdt + sys/arch/arm64/conf/GENERIC),
+|and after applying, sys/dev/fdt/qctlmm8998.c is byte-identical to
+|kernel/qctlmm8998.c.  NOT config(8)-built / tree-compiled here (no
+|arm64 codegen or link in this task); that remains the lead/VM step.
+|Driver scope is v0 (see its header): gpio_controller plus a minimal
+|pinctrl provider ("gpio" and "blsp_uart8_a" only); GPIO interrupts are
+|an explicit ENOTSUP stub (gc_intr_establish returns NULL) and no
+|interrupt-controller is registered.  Copyright line in the driver is
+|a TODO placeholder: replace with the real contributor name/address
+|before any upstream submission.
+|
+|Apply from the src root that contains sys/ with:  git apply -p1
+|(or patch -p1).  Hunks, in order:
+|
+|  1. sys/arch/arm64/conf/GENERIC: `qctlmm8998* at fdt?' immediately
+|     after `qcgpio* at fdt? early 1'.  (Task spec shorthand was
+|     `qctlmm8998 at fdt?' -- the trailing * is the GENERIC wildcard
+|     used by every other `... at fdt?' line, cf. qcgpio*/qcuartdm*.)
+|     No `early 1': this driver matches only "qcom,msm8998-pinctrl"
+|     and must not pre-empt qcgpio's early fdt slot.
+|  2. sys/dev/fdt/files.fdt: `device qctlmm8998' +
+|     `attach qctlmm8998 at fdt with qctlmm8998_fdt' + file line,
+|     immediately after the qcgpio block.  The file is installed as
+|     dev/fdt/qctlmm8998.c (task spec) with tag qctlmm8998_fdt to match
+|     qctlmm8998_fdt_ca; the driver's own header comment anticipated
+|     the basename qctlmm8998_fdt.c -- config(8) keys on the tag /
+|     cfattach name, not the basename (cf. upstream qcgpio_fdt.c
+|     tagged qcgpio).  Rename file and tag together if the lead
+|     prefers the _fdt.c basename.
+|  3. sys/dev/fdt/qctlmm8998.c   NEW single-file driver
+|     (== kernel/qctlmm8998.c in this repository).
+|
+|TODOs before/with upstream: real copyright holder; GPIO interrupt
+|support (fdt_intr_establish on the TLMM summary interrupt, per-pin
+|ih array, intr_cfg programming -- all spelled out in the driver
+|header); full pinctrl function/group tables beyond the v0 pair.
+|A TAIMEN/TAIMENRD config derived from GENERIC must not add a second
+|qctlmm8998 line (same caution as qcuartdm in 0001).
+|
+|================================================================================
+|
+|diff --git a/sys/dev/fdt/qc8998tlmm.c b/sys/dev/fdt/qc8998tlmm.c
+|new file mode 100644
+|index 0000000..80fa4f7
+|--- /dev/null
+|+++ b/sys/dev/fdt/qc8998tlmm.c
+--------------------------
+(Creating file sys/dev/fdt/qc8998tlmm.c...)
+Patching file sys/dev/fdt/qc8998tlmm.c using Plan A...
+Empty context always matches.
+Hunk #1 succeeded at 1.
+done
+==> patch -p1 < /tmp/taimen-c9/patches/0004-qcdwusb-compat.patch
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|QCDWUSB DWC3 wrapper compatible for taimen (OpenBSD 8.0 arm64)
+|==================================================================
+|Base: OpenBSD 8.0 sys.tar.gz from
+|  https://cdn.openbsd.org/pub/OpenBSD/8.0/sys.tar.gz
+|  SHA256(sys.tar.gz) = 964b1aed7839b86f4e010a0fdd03dcd409e6f569e69fe85f95e5fceb740c2aaf
+|Verified against pristine 8.0 sys/dev/fdt/qcdwusb.c (qcdwusb_match
+|at lines 47-53, single match at line 52), sys/dev/fdt/files.fdt
+|lines 743-745 (`device qcdwusb: fdt' + attach + file already
+|present) and sys/arch/arm64/conf/GENERIC line 359
+|(`qcdwusb* at fdt?' already present).  Hence one hunk in
+|qcdwusb.c only; no files.fdt or GENERIC change is needed.
+|
+|Problem (research/network-plan.md lines 104-115,
+|research/taimen-dtb.md:149, research/usb-host-plan.md:33): the
+|stock taimen DT wrapper /soc/ssusb@a800000 carries only the
+|compatible "qcom,dwc-usb3-msm", with child dwc3@a800000 carrying
+|"snps,dwc3" (matched by xhci_fdt).  OpenBSD simplebus
+|(sys/arch/arm64/dev/simplebus.c simplebus_attach_node(),
+|lines 183-261) offers each direct child of /soc to matching
+|drivers via config_found_sm() and does not recurse into an
+|unmatched node, so the snps,dwc3 child is never reached.
+|qcdwusb is exactly the wrapper driver that would descend to it
+|(qcdwusb_attach(), lines 61-65: power_domain_enable() +
+|clock_enable_all() + reset_deassert_all() + simplebus_attach()),
+|but qcdwusb_match() matched only "qcom,dwc3" -- so on stock DT
+|nothing attaches at the wrapper at all.
+|
+|Fix: extend qcdwusb_match() to also accept
+|"qcom,dwc-usb3-msm", retaining "qcom,dwc3".  OF_is_compatible()
+|matches any string in the node's compatible list, so existing
+|upstream-DT ("qcom,dwc3") nodes are unaffected.
+|
+|Choice -- kernel match preferred over a shim DT rewrite
+|(assessed for this task):
+|  * Kernel match (this patch): two-line change in the match
+|    function only; works for whatever DT/boot path supplies the
+|    stock wrapper (ABL DT via shim, direct kernel boot, future
+|    DTs); follows the multi-compatible match pattern used by
+|    other OpenBSD FDT drivers; harmless if a shim also adds
+|    "qcom,dwc3" later (any-match semantics).
+|  * Shim-side rewrite (add "qcom,dwc3" to the ssusb@a800000
+|    compatible list): rejected as the sole NET0 fix today.
+|    boot/shim_main.c lines 299-313 currently only overwrites
+|    /chosen/bootargs in place, and only if the new string fits;
+|    there is no FDT property insert/resize machinery.
+|    Lengthening a compatible stringlist means shifting the
+|    FDT struct block and updating size_struct/totalsize -- new
+|    structural FDT-editing code and risk, for something a
+|    two-line kernel match fixes.  A shim-only fix also leaves
+|    any non-shim boot path broken.  If the larger planned shim
+|    rewrite of clock/reset/PHY IDs etc.
+|    (research/usb-host-plan.md lines 253-286) later lands with
+|    FDT-rebuild machinery, a compat rewrite there becomes
+|    redundant but harmless; NET0 must not depend on it.
+|  * Making generic simplebus recurse into unmatched nodes:
+|    also rejected -- far larger blast radius on every platform,
+|    and it would bypass the wrapper clock/power/reset enable
+|    step that qcdwusb_attach() exists to perform first.
+|
+|Scope: match chain only.  This patch does not provide GCC
+|clocks/GDSC/resets, QUSB2/QMP PHYs, or UTMI-as-PIPE reselection
+|(later milestones; research/network-plan.md section 3.2-3.3).
+|Until those providers exist the enable calls in
+|qcdwusb_attach() are no-ops on the stock downstream clock/reset
+|IDs, and NET0 still relies on the ABL-left-running assumption
+|documented there.  Only the taimen stock string is added here;
+|adding the upstream-Linux name "qcom,msm8998-dwc3" is a possible
+|follow-up if an upstream-style DT is ever used, not needed for
+|the stock taimen DT.
+|
+|Apply from the src root that contains sys/ with:  git apply -p1
+|(or patch -p1).  One hunk: sys/dev/fdt/qcdwusb.c qcdwusb_match().
+|
+|Verified at generation (2026-12-20): `git apply --check -p1'
+|passes against a pristine 8.0 mini-tree (sys/dev/fdt/qcdwusb.c
+|extracted from the sys.tar.gz above, SHA256 of qcdwusb.c =
+|696bd524fe389199c8b9a8974c76b946d3a2e470ceaa45c757af5a3fe3796b6b),
+|and after applying, the patched file differs from pristine by
+|exactly that one match hunk (2 insertions, 1 deletion).
+|NOT tree-compiled and NOT device-tested in this task (no
+|OpenBSD VM / no hardware per task scope); the first real test
+|is the lead VM build plus NET0 on hardware.
+|
+|==================================================================
+|
+|diff --git a/sys/dev/fdt/qcdwusb.c b/sys/dev/fdt/qcdwusb.c
+|index 2ad99f6..1111514 100644
+|--- a/sys/dev/fdt/qcdwusb.c
+|+++ b/sys/dev/fdt/qcdwusb.c
+--------------------------
+Patching file sys/dev/fdt/qcdwusb.c using Plan A...
+Hunk #1 succeeded at 49.
+done
+==> patch -p1 < /tmp/taimen-c9/patches/0005-smmu-v2.patch
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|SMMU-v2 (MSM8998/taimen) FDT enablement for OpenBSD 8.0 arm64 (prep)
+|======================================================================
+|Base: OpenBSD 8.0 sys.tar.gz from
+|  https://cdn.openbsd.org/pub/OpenBSD/8.0/sys.tar.gz
+|  SHA256(sys.tar.gz) = 964b1aed7839b86f4e010a0fdd03dcd409e6f569e69fe85f95e5fceb740c2aaf
+|  (same base as 0001-0003; pristine sys/arch/arm64/dev/smmu_fdt.c
+|   is 234 lines, file SHA256 =
+|   5411dae63961ce043cface1c4a502c872530792a5ecbe621d4846292ed52cdcf,
+|   git blob 8d39131 -- matches the diff index line below.)
+|Verified against pristine 8.0 sys/arch/arm64/dev/{smmu_fdt,smmu,
+|  smmuvar,smmureg,smmu_acpi}.c, sys/arch/arm64/conf/{GENERIC,
+|  files.arm64}, sys/dev/ofw/ofw_misc.c (iommu lookup paths), and
+|  the factory taimen base DTB + DTBO idx12 decompiled on this host
+|  (/tmp/opencode/taimen-dtb/, source of the DT facts below; see
+|  research/taimen-dtb.md, research/linux-references.md:31).
+|NOT config(8)-built / tree-compiled and NOT device-tested (no
+|  device in this task).  Host gcc -fsyntax-only against pristine
+|  8.0 headers passes for both pristine and patched smmu_fdt.c
+|  (control-tested).  git apply --check on a pristine mini-tree
+|  passes (see Verification at the bottom).
+|
+|Apply from the src root that contains sys/ with:  git apply -p1
+|(or patch -p1).  Apply in series order 0001 -> 0002 -> 0003 ->
+|0005 (this patch is disjoint from 0001-0003: none of them touch
+|smmu_fdt.c).  Hunks, in order -- SINGLE file, no config hunks:
+|  1. sys/arch/arm64/dev/smmu_fdt.c
+|     a. smmu_fdt_match(): also match "qcom,msm8998-smmu-v2" and
+|        "qcom,smmu-v2" (pristine lines 72-74 matched only
+|        "arm,mmu-500" / "arm,smmu-v2" / "arm,smmu-v3").
+|     b. smmu_fdt_attach(): dispatch both new strings to
+|        smmu_v2_fdt_attach() alongside arm,mmu-500/arm,smmu-v2.
+|     c. smmu_v2_fdt_attach(): for both new strings set
+|        sc->sc_is_qcom = 1, and lift the upstream ": disabled"
+|        ENXIO gate ONLY for them (new local is_qcom_smmu_v2).
+|        The QCOM MMU-500 parts (qcom,sc7280-smmu-500 /
+|        sc8280xp / x1e80100, pristine lines 126-136) stay
+|        disabled exactly as upstream.
+|  No files.fdt / files.arm64 / GENERIC hunk is needed: the
+|  device already exists (files.arm64:264-267 `device smmu',
+|  `attach smmu at fdt with smmu_fdt'; GENERIC:98 `smmu* at
+|  fdt?').  No smmu.c / smmuvar.h change: sc_is_qcom (smmuvar.h:86)
+|  and all of its quirks are reused unmodified.  NOTE: TAIMEN /
+|  TAIMENRD in this repository currently have NO smmu config
+|  line (stage-1 trimmed it), so this patch is inert there
+|  until the lead adds `smmu* at fdt?' -- deliberately NOT done
+|  in this patch-prep task.
+|
+|Why both compat strings (DT facts, factory vs mainline):
+|  - Factory ABL base DTB (host-decompiled at prep time): exactly
+|    FIVE SMMU nodes, compatible ONLY "qcom,smmu-v2" (the string
+|    "qcom,msm8998-smmu-v2" occurs NOWHERE in factory base or
+|    DTBO idx12):
+|      anoc1_smmu   arm,smmu-anoc1@1680000   reg 0x1680000/0x10000
+|                   #iommu-cells 0
+|      anoc2_smmu   arm,smmu-anoc2@16c0000   reg 0x16c0000/0x40000
+|                   #iommu-cells 1
+|      lpass_q6_smmu arm,smmu-lpass_q6@5100000 reg 0x5100000/0x40000
+|                   #iommu-cells 1, qcom,tz-device-id "LPASS"
+|      mmss_smmu    arm,smmu-mmss@cd00000    reg 0xcd00000/0x40000
+|                   #iommu-cells 1, qcom,no-smr-check
+|      kgsl_smmu    arm,smmu-kgsl@5040000    reg 0x5040000/0x10000
+|                   #iommu-cells 1, qcom,dynamic, TZ GPU id
+|    All five: status "ok", #global-interrupts <0>, and the
+|    vendor props qcom,skip-init + qcom,register-save +
+|    attach-impl-defs register blobs (see Risks).
+|  - Mainline msm8998.dtsi (research/linux-references.md:31):
+|    "qcom,msm8998-smmu-v2", "qcom,smmu-v2" on x6+ instances
+|    (anoc1/2, adreno, mmss, venus, lpass_q6).
+|  Matching only the 8998-specific string would miss the real
+|  ABL runtime DT entirely; matching only the generic string
+|  would work on taimen but lose the intent and any future
+|  8998-only scoping.  Hence both.  Consequence (documented
+|  scope limit): the generic string also enables legacy
+|  SMMUv2 on other QCOM SoCs -- acceptable in this taimen-local
+|  series (all matches on taimen are MSM8998), but DO NOT
+|  submit upstream as-is; upstream needs scoping (8998-string
+|  only + DT prepend in shim, or a root-compatible check).
+|
+|Why sc_is_qcom MUST be set (the careful part):
+|  Merely adding compat strings without sc_is_qcom would match
+|  and attach while silently skipping every QCOM stream quirk
+|  in smmu.c.  With sc_is_qcom=1 the existing quirks engage:
+|    - smmu.c:275-295: bypass_quirk -- last context bank is
+|      reserved, SCTLR=0 + CBAR S1_TRANS_S2_BYPASS, so preserved
+|      streams translate through a disabled CB (= bypass).
+|    - smmu.c:301-321: in smmu_v2_attach(), streams whose SMR
+|      is VALID at handoff are KEPT (id/mask recorded, S2CR
+|      repointed at the bypass CB or TYPE_BYPASS) instead of
+|      being faulted off -- "On QCOM HW we need to keep current
+|      streams running".
+|    - smmu.c:661-669: in smmu_v2_domain_create(), a new domain
+|      whose SID matches a preserved firmware SMR takes that SMR
+|      over (ss_dom assigned) instead of allocating a fresh one.
+|  Conversely sc_is_mmu500 must NOT be set for MSM8998: it gates
+|  MMU-500-only SACR/ACTLR programming (smmu.c:345-357) for a
+|  different IP.  The patch sets neither arm,mmu-500 handling
+|  nor anything in smmu.c; it only routes the QCOM-v2 strings
+|  into the existing v2 attach with sc_is_qcom set.
+|  Upstream deliberately disables QCOM SMMU runtime use today
+|  (smmu_fdt.c:133-136 pristine; same FIXME in smmu_acpi.c:
+|  145-149 and 235-239, "Don't configure on QCOM until its
+|  runtime use is fixed").  This patch lifts that gate for
+|  FDT QCOM SMMUv2 only; ACPI paths untouched.
+|
+|ENABLEMENT RISKS -- read before adding `smmu* at fdt?' to TAIMEN
+|==================================================================
+|Enabling an SMMU is all-or-nothing per instance: smmu_v2_attach
+|faults every stream it does not preserve, disables every CB,
+|and sets SCR0 USFCFG (unknown streams fault).  There is no
+|"mapped-but-identity" middle state.  DMA masters behind each
+|instance (factory DT `iommus' refs; phandles resolved at prep
+|time): anoc1 <- PCIe0 (iommus=<phandle>, #iommu-cells 0; PCIe
+|is unused on taimen); anoc2 <- IPA (SIDs 0x18e0-0x18e2) and
+|WCN3990 WiFi (0x1900/0x1901); lpass_q6 <- ADSP/LPASS fastrpc
+|CBs + audio-ion; mmss <- Venus/Vidc, MDSS display (incl.
+|separate SECURE and non-secure CB nodes), rotator; kgsl <-
+|GPU gfx3d user/secure.  By contrast the stage-1 critical
+|devices have NO iommus prop in the factory DT -- BLSP2 UARTDM
+|console serial@0c1b0000, UFSHC ufshc@1da4000, DWC3
+|dwc3@a800000 (all checked) -- so they keep identity DMA and
+|the serial console remains a usable log path if an SMMU
+|instance faults.  UFS/USB bring-up is therefore NOT blocked
+|by, and does NOT validate, this patch.
+|
+|  1. FIRMWARE STREAM STATE (primary risk).  All five factory
+|     nodes carry qcom,skip-init: the vendor driver is told the
+|     firmware/TZ already initialised the block and must not
+|     re-init it.  OpenBSD ignores the prop and fully re-inits.
+|     Preservation (risk-1 quirk above) applies ONLY if the
+|     instance has SMRs (IDR0_SMS, smmu.c:183-189) AND the SMR
+|     is VALID at handoff.  On a stream-indexing instance
+|     (no SMR) NOTHING is preserved: every stream gets
+|     TYPE_FAULT (smmu.c:322-332).  Any DMA firmware left
+|     running at ABL handoff through that instance (splash
+|     scanout via mmss, GPU zap already done or still queued
+|     via kgsl, modem/IPA/Wifi via anoc2) then faults or hangs
+|     the instant its SMMU attaches -- before the consumer's
+|     OpenBSD driver ever probes.  Tell-tales: smmu_v2_global_
+|     irq SGFSR prints (smmu.c:393-405), context-fault prints,
+|     a hung master.  Whether MSM8998 instances use SMR or
+|     stream indexing, and what SMR/S2CR/CB state ABL leaves,
+|     is UNKNOWN until read on device.
+|  2. TZ / SECURE-OWNED INSTANCES.  kgsl is qcom,dynamic with a
+|     TZ device id; lpass_q6 has tz-device-id "LPASS"; mmss has
+|     explicit secure CB consumer nodes.  If TZ owns an
+|     instance's CBs, EL1 writes may be ignored or fault, and
+|     order-of-allocation is the only thing stopping OpenBSD
+|     from grabbing a TZ CB.  Which of the five are TZ-owned
+|     on 8998 is [VERIFY] -- do not assume all five are freely
+|     programmable just because Linux arm-smmu binds them
+|     (Linux also honours skip-init/secure quirks this driver
+|     does not implement).
+|  3. BYPASS-QUIRK CB THEFT / NUMCB EDGE.  sc_is_qcom reserves
+|     the LAST CB (smmu.c:289-294) before domains are created.
+|     NUMCB comes from IDR1 (smmu.c:197-199).  If an instance
+|     has exactly 1 CB, domain_create finds none free
+|     ("out of context blocks"), smmu_device_map falls back to
+|     the identity dmat -- but the streams were already
+|     FAULTed at attach, so masters end up strictly worse off
+|     than with no SMMU claimed.  (Pre-existing upstream hazard
+|     made reachable here: NUMCB==0 would index sc_cb[-1].)
+|     Pre-flight on hardware: the attach print
+|     ": N CBs (M S2-only), bypass quirk" (smmu.c:273-296) must
+|     show N>=2 for every enabled instance; DT-disable any
+|     instance that does not meet this.
+|  4. CLOCKS / POWER.  This driver enables no clocks and no
+|     GDSC/regulator.  Factory lpass/mmss/kgsl nodes carry
+|     clocks + vdd-supply props; anoc1/anoc2 carry none.  If
+|     ABL leaves an instance clock-gated, IDR reads may return
+|     garbage or hang the interconnect.  The clock state ABL
+|     leaves per instance is [VERIFY] (cf. the identical
+|     firmware-clock caveat for qcuartdm/GCC in 0002).
+|  5. ATTACH ORDERING.  iommu_device_register() runs at the end
+|     of smmu_fdt_attach (smmu_fdt.c:108-112 pristine).  A
+|     consumer that attaches BEFORE its SMMU keeps the identity
+|     dmat permanently, then has its streams faulted when the
+|     SMMU attaches moments later.  `smmu' has no `early 1' in
+|     GENERIC.  Check probe order in dmesg on device [VERIFY];
+|     this patch does not reorder anything.
+|  6. #iommu-cells=0 (anoc1).  ofw_misc lookup zero-fills the
+|     cells array (ofw_misc.c:1094-1103, 1179), so the PCIe
+|     consumer lands on SID 0 / domain 0.  Harmless while PCIe
+|     stays unused on taimen; revisit before any PCIe work.
+|  7. STAGE SELECTION UNVERIFIED.  Domains prefer stage-1
+|     (smmu.c:607-610) if IDR0_S1TS says S1 exists (163-164).
+|     Whether 8998 SMMUv2 S1 programming this driver emits
+|     (TCR/MAIR/TTBR form, smmu.c:696-841) matches silicon
+|     errata is unknown until a consumer DMAs through it.
+|  8. INTERRUPT COUNTS.  Factory #global-interrupts=<0> on all
+|     five, so attach takes the ngirq=0 path then loops over
+|     context IRQs until establish fails (smmu_fdt.c:141-156
+|     pristine).  Per-instance IRQ counts are [VERIFY] from
+|     dmesg; a NULL establish there is silent by design.
+|
+|Suggested staged device test (lead; NOT done in this task):
+|  A. VM regression: series 0001-0005, TAIMEN + `smmu* at fdt?'
+|     in QEMU virt (no QCOM SMMU nodes there -- expect boot
+|     identical to pre-patch; this only proves link/config).
+|  B. Probe one instance at a time: shim DT disables four
+|     SMMU nodes, enables anoc2 first (no clock/supply props,
+|     consumers IPA/WiFi absent in stage-1, so FAULT-default
+|     streams break nothing in use).  Record the CB print,
+|     SGFSR noise, and a normal shell.  Then anoc1, mmss,
+|     kgsl, lpass in that order -- one at a time, expect a
+|     fault storm/hang to mean "firmware DMA still live or
+|     TZ-owned" for that instance: DT-disable it, document,
+|     move on.  Serial console (not behind any SMMU) is the
+|     recovery/log path throughout.
+|  C. Only after B: enable an actual consumer behind an
+|     instance already proven in B (WiFi via anoc2 is the
+|     natural first) and verify end-to-end DMA, not just
+|     probe.  Rollback at any stage = drop the `smmu* at
+|     fdt?' config line; nodes go unmatched and DMA returns
+|     to identity, no other change needed.
+|
+|Verification at generation (2026-12-20):
+|  - git apply --check -p1 passes on a fresh pristine
+|    mini-tree extracted from the sys.tar.gz above (only
+|    sys/arch/arm64/dev/smmu_fdt.c), and after applying, the
+|    file is byte-identical to the generation tree.
+|  - git apply --check -p1 also passes on a full pristine
+|    extract after patches 0001, 0002, 0003 (disjoint file).
+|  - Host gcc -fsyntax-only (-nostdinc -D_KERNEL, pristine
+|    8.0 headers, machine->arm64/include) passes on both the
+|    pristine and patched smmu_fdt.c.
+|  - NOT config(8)-built, NOT linked, NOT run on device or
+|    in VM in this task; that is the lead's VM/device step
+|    (stages A-C above).
+|
+|======================================================================
+|
+|diff --git a/sys/arch/arm64/dev/smmu_fdt.c b/sys/arch/arm64/dev/smmu_fdt.c
+|index 8d39131..67d9417 100644
+|--- a/sys/arch/arm64/dev/smmu_fdt.c
+|+++ b/sys/arch/arm64/dev/smmu_fdt.c
+--------------------------
+Patching file sys/arch/arm64/dev/smmu_fdt.c using Plan A...
+Hunk #1 succeeded at 71.
+Hunk #2 succeeded at 98.
+Hunk #3 succeeded at 121.
+Hunk #4 succeeded at 131.
+done
+==> install drivers + TAIMENRD config
+TAIMENRD_C9_FAIL: files.fdt has no qc8998gcc entry after patches (patch/ tree mismatch?)
+TAIMENRD_C9_FAIL rc=1 (see /tmp/taimen-c9/build.log)
