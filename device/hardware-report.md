@@ -5,13 +5,15 @@ Collected 2026-12-19 via USB debugging, read-only only (commands in
 Android ID, SIM IDs deliberately not collected/recorded.
 
 > **Owner note 2026-12-19:** owner reports LineageOS currently installed
-> on this Pixel 2 XL. **Discrepancy unresolved:** the device self-reports
-> stock `google/taimen:11/RP1A.201005.004.A1/6934943:user/release-keys`,
-> `flash.locked=1`, `verifiedbootstate=green`, stock 4.4.223 kernel —
-> none of which matches a LineageOS install (expects lineage fingerprint,
-> unlocked/orange). Possible explanations: reverted to stock, other
-> slot/device, or misremembered. Factory-image analysis below matches the
-> *self-reported* build regardless; clarify before any unlock decision.
+> on this Pixel 2 XL. **Discrepancy RESOLVED 2026-12-20 (Phase D.1,
+> read-only):** `ro.lineage.version`/`ro.modversion`/
+> `ro.lineage.build.version` all empty, zero `lineage` props in full
+> getprop dump, stock fingerprint (system+vendor identical),
+> `flash.locked=1`, `verifiedbootstate=green`,
+> `ro.oem_unlock_supported=1`. Verdict: **stock Google firmware** —
+> locked+green is incompatible with a custom ROM. Factory-image match
+> (RP1A.201005.004.A1) confirmed as recovery baseline. See
+> Phase D.1 addendum below.
 
 ## Identification (`getprop`)
 
@@ -90,3 +92,12 @@ any future flash/boot work must keep slot images consistent.
 Requires explicit consent to `adb reboot bootloader` first; not given/asked
 in this phase. Planned read-only vars: `product`, `unlocked`,
 `current-slot`, `version-bootloader`, `secure` (see `docs/debugging.md`).
+
+## Phase D.1 addendum (2026-12-20, read-only ADB)
+
+LineageOS discrepancy resolved — device is stock (see owner note at
+top). Additional read-only props: lineage props empty/absent (grep
+clean), `ro.oem_unlock_supported=1`, vendor fingerprint identical to
+system. No state was changed. Next hardware step (D.2 fastboot
+getvar) still needs explicit reboot consent; plan in
+`docs/phase-d-plan.md`.
