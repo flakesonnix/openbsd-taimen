@@ -244,6 +244,23 @@ SHA256 `48afe99a…2b98c`; EL1 shim boot → installer PASS
 virt DTB. Host tests 33+. Next: ABL probes (unlock decision), GCC
 clock programming on HW, USB host (DWC3 compat patch 0004 ready).
 
+## Phase C.11 — pre-unlock engineering (verified host-side)
+
+- UARTDM now calls `clock_enable_all()` at attach (GCC provider,
+  hashed-ID translated); early console before autoconf still relies
+  on firmware clocks (provider not yet registered — documented).
+- Shim VA placement now parses `/memory` + `/reserved-memory`
+  `no-map` ranges and searches for a disjoint 2 MiB-aligned 64 MiB
+  block; on QEMU virt (no reserved ranges) placement is unchanged
+  (cases 3+4 re-PASS). Shim also pokes GCC BLSP2 UART2 + AHB-vote +
+  ROOT_EN before jump when a GCC node is present in DTB (no-op on
+  QEMU) — `research/usb-c-serial.md` F1–F16 covers failure modes.
+- GCC ROOT_EN split-refcount unified (SRC + gated share one count);
+  baud tolerance truncation fixed (76800 no longer programs).
+- Recovery dry-run PASS host-side; backup remains owner-side 0/50.
+- Recommendation remains **NO-GO** for unlock (ABL probes pending).
+  Details: `docs/c10-hardware-preflight.md`, `docs/uartdm-bringup.md`.
+
 ## Phase C.3 implementation status (15-agent parallel build, verified)
 
 Host prototype built with `aarch64-none-elf-` GCC (nixpkgs

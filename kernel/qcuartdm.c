@@ -122,6 +122,7 @@
 
 #include <dev/ofw/fdt.h>
 #include <dev/ofw/openfirm.h>
+#include <dev/ofw/ofw_clock.h>
 #include <dev/ofw/ofw_pinctrl.h>
 
 /*
@@ -453,6 +454,15 @@ qcuartdm_init_cons(void)
 		return;
 	if (fdt_get_reg(node, 0, &reg))
 		return;
+
+	/*
+	 * Best-effort: provider (qc8998gcc) attaches later during
+	 * autoconf, so this is usually a no-op for early console and
+	 * only helps if consinit somehow runs after GCC attach.
+	 * stdout_node (int handle) was set by fdt_find_cons().
+	 */
+	if (stdout_node != 0)
+		(void)clock_enable_all(stdout_node);
 
 	(void)qcuartdmcnattach(fdt_cons_bs_tag, reg.addr, reg.size);
 }
@@ -1169,14 +1179,16 @@ qcuartdm_fdt_attach(struct device *parent, struct device *self, void *aux)
 	}
 
 	/*
-	 * No clock_enable()/reset_deassert_all() here yet: MSM8998
-	 * has no GCC provider upstream, and the console UART's
-	 * clock is assumed firmware-running (see header comment).
-	 * Add both calls here once that driver exists.
-	 *
-	 * Best-effort pinmux only; ABL has already muxed the
-	 * console pins, and there is no MSM8998 TLMM driver yet.
+	 * Enable this UART's DT clocks (core + interface) via the GCC
+	 * provider (qc8998gcc, early 1): no longer relies solely on
+	 * firmware-left clocks.  Early console (consinit, before
+	 * autoconf) still assumes firmware clocks until attach.
+	 * Resets/domain power remain firmware-owned in v0.
 	 */
+	(void)clock_enable_all(faa->fa_node);
+
+	/* Best-effort pinmux (qc8998tlmm applies uart_console_active
+	 * when attached first via early 1; ABL-muxed state otherwise). */
 	pinctrl_byname(faa->fa_node, "default");
 
 	/* Every unit now gets hardware (tty wedge); IMR stays 0

@@ -25,6 +25,29 @@ static unsigned long rd32be(volatile const unsigned char *p) {
 static unsigned long rd64be(volatile const unsigned char *p) {
 	return (rd32be(p) << 32) | rd32be(p + 4);
 }
+static unsigned long cells_be(volatile const unsigned char *p,
+			      unsigned long n) {
+	unsigned long v = 0, i;
+	for (i = 0; i < n; i++)
+		v = (v << 8) | p[i];
+	return v;
+}
+static int bytes_contain(const unsigned char *h, unsigned long hlen,
+			 const char *needle) {
+	unsigned long i, j, nlen = 0;
+	while (needle[nlen])
+		nlen++;
+	if (nlen == 0 || hlen < nlen)
+		return 0;
+	for (i = 0; i + nlen <= hlen; i++) {
+		for (j = 0; j < nlen; j++)
+			if (h[i + j] != (unsigned char)needle[j])
+				break;
+		if (j == nlen)
+			return 1;
+	}
+	return 0;
+}
 static unsigned int rd16le(volatile const unsigned char *p) {
 	return (unsigned int)p[0] | ((unsigned int)p[1] << 8);
 }
@@ -155,6 +178,19 @@ void shim_main(unsigned long dtb_pa)
 	int have_start = 0, have_end = 0, have_bootargs = 0, have_stdout = 0;
 	int depth = -1, chosen_depth = -1, in_chosen = 0;
 	unsigned long i;
+	/* C.11: memory-map aware placement + GCC poke inputs. */
+	unsigned long addr_cells = 2, size_cells = 1;
+	unsigned long mem_addr[8], mem_size[8];
+	int mem_count = 0;
+	unsigned long resv_addr[32], resv_size[32];
+	int resv_count = 0;
+	int memory_depth = -1, resv_cont_depth = -1, resv_child_depth = -1;
+	int cur_resv_nomap = 0, cur_resv_reg = 0;
+	unsigned long cur_resv_addr = 0, cur_resv_size = 0;
+	int gcc_cand_depth = -1;
+	unsigned long cur_reg0 = 0, cur_reg1 = 0;
+	int cur_reg_seen = 0;
+	unsigned long gcc_base = 0, gcc_size = 0;
 
 	uart_puts("\r\nshim: Pixel 2XL boot shim\r\n");
 	phex("shim: dtb_pa=0x", dtb_pa);
@@ -228,6 +264,25 @@ void shim_main(unsigned long dtb_pa)
 				in_chosen = 1;
 				chosen_depth = depth;
 			}
+			if (depth == 1 &&
+			    (str_eq(name, "memory") ||
+			     (bounded_len(name, dtb + struct_end_rel) > 6 &&
+			      name[6] == '@' &&
+			      name[0] == 'm' && name[1] == 'e' &&
+			      name[2] == 'm' && name[3] == 'o' &&
+			      name[4] == 'r' && name[5] == 'y')))
+				memory_depth = depth;
+			if (depth == 1 && str_eq(name, "reserved-memory")) {
+				resv_cont_depth = depth;
+			} else if (resv_cont_depth >= 0 && depth == resv_cont_depth + 1) {
+				resv_child_depth = depth;
+				cur_resv_nomap = 0;
+				cur_resv_reg = 0;
+			}
+			/* per-node GCC candidate reset */
+			cur_reg_seen = 0;
+			if (depth != gcc_cand_depth)
+				gcc_cand_depth = -1;
 			break;
 		}
 		case FDT_END_NODE:
@@ -235,6 +290,23 @@ void shim_main(unsigned long dtb_pa)
 				die("unbalanced FDT END_NODE");
 			if (in_chosen && depth == chosen_depth)
 				in_chosen = 0;
+			if (memory_depth == depth)
+				memory_depth = -1;
+			if (resv_child_depth == depth) {
+				if (cur_resv_nomap && cur_resv_reg &&
+				    resv_count < 32) {
+					resv_addr[resv_count] = cur_resv_addr;
+					resv_size[resv_count] = cur_resv_size;
+					resv_count++;
+				}
+				resv_child_depth = -1;
+			}
+			if (resv_cont_depth == depth)
+				resv_cont_depth = -1;
+			if (gcc_cand_depth == depth && cur_reg_seen) {
+				gcc_base = cur_reg0;
+				gcc_size = cur_reg1;
+			}
 			depth--;
 			break;
 		case FDT_PROP: {
@@ -279,6 +351,49 @@ void shim_main(unsigned long dtb_pa)
 					have_stdout = 1;
 				}
 			}
+			/* C.11 placement/GCC inputs (all bounds-checked). */
+			if (depth == 0 && str_eq(pname, "#address-cells") &&
+			    len >= 4) {
+				unsigned long v = rd32be(val);
+				if (v >= 1 && v <= 2)
+					addr_cells = v;
+			} else if (depth == 0 &&
+			    str_eq(pname, "#size-cells") && len >= 4) {
+				unsigned long v = rd32be(val);
+				if (v >= 1 && v <= 2)
+					size_cells = v;
+			}
+			if (str_eq(pname, "reg")) {
+				unsigned long stride = (addr_cells + size_cells) * 4;
+				if (stride != 0 && len >= stride) {
+					unsigned long a = cells_be(val, addr_cells * 4);
+					unsigned long sz = cells_be(val + addr_cells * 4, size_cells * 4);
+					cur_reg0 = a;
+					cur_reg1 = sz;
+					cur_reg_seen = 1;
+					if (memory_depth == depth &&
+					    mem_count < 8) {
+						unsigned long off;
+						for (off = 0; off + stride <= len && mem_count < 8; off += stride) {
+							mem_addr[mem_count] = cells_be(val + off, addr_cells * 4);
+							mem_size[mem_count] = cells_be(val + off + addr_cells * 4, size_cells * 4);
+							mem_count++;
+						}
+					}
+					if (resv_child_depth == depth) {
+						cur_resv_addr = a;
+						cur_resv_size = sz;
+						cur_resv_reg = 1;
+					}
+				}
+			} else if (resv_child_depth == depth &&
+			    str_eq(pname, "no-map")) {
+				cur_resv_nomap = 1;
+			}
+			if (str_eq(pname, "compatible") &&
+			    (bytes_contain(val, len, "qcom,gcc-8998-v2") ||
+			     bytes_contain(val, len, "qcom,gcc-msm8998")))
+				gcc_cand_depth = depth;
 			pos += align_up(len, 4);
 			if (pos > struct_end_rel)
 				die("FDT PROP padding overruns block");
@@ -447,13 +562,61 @@ walker_done:
 		unsigned long block_base = 0;
 		if ((entry >> 48) != 0) {
 			unsigned long hi_end = initrd_end;
+			unsigned long blk, guard_limit;
+			int iter, r;
 
 			if (dtb_end > hi_end)
 				hi_end = dtb_end;
 			if (kernel_dtb_end > hi_end)
 				hi_end = kernel_dtb_end;
-			block_base = align_up(hi_end + 0x100000ul, 0x200000ul);
+			blk = align_up(hi_end + 0x100000ul, 0x200000ul);
+			guard_limit = hi_end + 0x20000000ul;
+			/* Candidate search: 64MiB block must avoid every
+			 * /reserved-memory no-map range and lie inside a
+			 * single /memory range (when parsed).  Bounded. */
+			for (iter = 0; iter < 128; iter++) {
+				unsigned long jump = 0;
+				int bad = 0;
+
+				for (r = 0; r < resv_count; r++) {
+					unsigned long rend = resv_addr[r] + resv_size[r];
+					if (rend == resv_addr[r])
+						continue;
+					if (ranges_overlap(blk, blk + 0x4000000ul,
+							   resv_addr[r], rend)) {
+						unsigned long nj = align_up(rend, 0x200000ul);
+						if (nj > jump)
+							jump = nj;
+						bad = 1;
+					}
+				}
+				if (!bad && mem_count > 0) {
+					int within = 0;
+					for (r = 0; r < mem_count; r++) {
+						if (blk >= mem_addr[r] &&
+						    blk + 0x4000000ul >= blk &&
+						    blk + 0x4000000ul <= mem_addr[r] + mem_size[r])
+							within = 1;
+					}
+					if (!within) {
+						jump = blk + 0x200000ul;
+						bad = 1;
+					}
+				}
+				if (!bad)
+					break;
+				if (jump <= blk)
+					jump = blk + 0x200000ul;
+				blk = jump;
+				if (blk > guard_limit)
+					die("no placement for 64MiB block");
+			}
+			if (iter >= 128)
+				die("placement search did not converge");
+			block_base = blk;
 			phex("shim: VA-tagged ELF block_base=0x", block_base);
+			phex(" mem_ranges=", (unsigned long)mem_count);
+			phex(" resv_ranges=", (unsigned long)resv_count);
 			uart_puts("\r\n");
 		}
 
@@ -603,6 +766,25 @@ walker_done:
 				phex(" SCTLR_EL1=0x", sctlr);
 				phex(" DAIF=0x", daif);
 				uart_puts("\r\n");
+			}
+			/*
+			 * C.11: on real taimen DTBs, self-enable the BLSP2
+			 * UART2 core clock + BLSP2 AHB vote in GCC before
+			 * jumping, so early console does not rely solely
+			 * on firmware-left clocks.  No-op on QEMU virt
+			 * (no GCC node in its DTB).  Registers: UART2
+			 * apps enable 0x29004 BIT0, vote 0x52004 BIT15,
+			 * RCG CMD 0x2900c ROOT_EN BIT1 (research/c10-*).
+			 */
+			if (gcc_base != 0 && gcc_size > 0x29010ul) {
+				volatile unsigned long *p;
+				p = (volatile unsigned long *)(gcc_base + 0x29004ul);
+				*p |= 1ul;
+				p = (volatile unsigned long *)(gcc_base + 0x52004ul);
+				*p |= (1ul << 15);
+				p = (volatile unsigned long *)(gcc_base + 0x2900cul);
+				*p |= (1ul << 1);
+				uart_puts("shim: GCC BLSP2 UART clocks poked\r\n");
 			}
 			uart_puts("shim: jumping to kernel\r\n");
 
