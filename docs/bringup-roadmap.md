@@ -57,6 +57,10 @@ owner consent (unlock wipes userdata). See README safety rules + `docs/debugging
   first hardware boot after explicit unlock decision; then USB host
   (DWC3/QUSB2/RPM) → SSH. See `docs/boot-shim.md` C.9 and
   `docs/unlock-decision.md` (currently NO-GO).
+- ✅ Phase C.11 pre-unlock engineering: UARTDM clock wiring, shim
+  reserved-memory-aware placement + GCC poke, GCC ROOT_EN unified
+  refcount, baud tolerance fix. Final artifact `07de93a5…` EL1-boot
+  verified. Unlock still NO-GO pending ABL probes + backup.
 - ✅ Phase C.5 taimen platform integration: EL2 entry PASS (x29 shim bug
   found+fixed), Image-header shim + compressing bootimg builder, real
   taimen DTB/DTBO analysis (`research/taimen-dtb.md`), 8.0 ABI audit
