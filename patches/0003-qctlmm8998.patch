@@ -58,6 +58,45 @@ qctlmm8998 line (same caution as qcuartdm in 0001).
 
 ================================================================================
 
+diff --git a/sys/arch/arm64/conf/GENERIC b/sys/arch/arm64/conf/GENERIC
+index f3434eb..b1935de 100644
+--- a/sys/arch/arm64/conf/GENERIC
++++ b/sys/arch/arm64/conf/GENERIC
+@@ -360,6 +360,7 @@ qcdwusb*	at fdt?
+ qc8998gcc*	at fdt?
+ qcgpio*		at acpi?
+ qcgpio*		at fdt? early 1
++qc8998tlmm*	at fdt?
+ qciic*		at acpi?
+ qciic*		at fdt?
+ iic*		at qciic?
+diff --git a/sys/conf/files b/sys/conf/files
+index 389e63c..5553eb2 100644
+--- a/sys/conf/files
++++ b/sys/conf/files
+@@ -560,6 +560,7 @@ file	dev/ic/dwqe.c			dwqe
+ 
+ # Qualcomm GPIO controller
+ device	qcgpio
++device	qc8998tlmm
+ 
+ # Qualcomm I2C controller
+ device	qciic: i2cbus
+diff --git a/sys/dev/fdt/files.fdt b/sys/dev/fdt/files.fdt
+index 54165a6..0ea3d5d 100644
+--- a/sys/dev/fdt/files.fdt
++++ b/sys/dev/fdt/files.fdt
+@@ -753,6 +753,10 @@ file	dev/fdt/qc8998gcc.c	qc8998gcc
+ attach	qcgpio at fdt with qcgpio_fdt
+ file	dev/fdt/qcgpio_fdt.c		qcgpio
+ 
++# Qualcomm TLMM pin controller (MSM8998)
++attach	qc8998tlmm at fdt with qc8998tlmm_fdt
++file	dev/fdt/qc8998tlmm.c	qc8998tlmm_fdt
++
+ # Qualcomm I2C controller
+ attach	qciic at fdt with qciic_fdt
+ file	dev/fdt/qciic_fdt.c		qciic
 diff --git a/sys/dev/fdt/qc8998tlmm.c b/sys/dev/fdt/qc8998tlmm.c
 new file mode 100644
 index 0000000..80fa4f7

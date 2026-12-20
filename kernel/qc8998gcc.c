@@ -259,6 +259,8 @@ struct qc8998gcc_softc {
 	uint32_t		 sc_uart_freq[6];
 	/* Provider-side enable refcount per qc8998gcc_branches[] row. */
 	int			 sc_branch_count[8];
+	/* Shared ROOT_EN refcount per UART slot (gated + SRC paths). */
+	int			 sc_root_count[6];
 };
 
 #define	HREAD4(sc, reg)	(bus_space_read_4((sc)->sc_iot, (sc)->sc_ioh, (reg)))
@@ -542,26 +544,32 @@ qc8998gcc_enable(void *cookie, uint32_t *cells, int on)
 		cmd_rcgr = (slot >= 0) ? qc8998gcc_uart_cmd_rcgr[slot] : 0;
 		if (on) {
 			if (sc->sc_branch_count[i] == 0) {
-				if (slot >= 0 &&
+				HSET4(sc, qc8998gcc_branches[i].reg,
+				    qc8998gcc_branches[i].bit);
+				if (slot >= 0 && sc->sc_root_count[slot] == 0 &&
 				    cmd_rcgr + 4 <= sc->sc_size)
 					HSET4(sc, cmd_rcgr +
 					    QCGCC8998_RCG_CMD_OFF,
 					    QCGCC8998_CMD_ROOT_EN);
-				HSET4(sc, qc8998gcc_branches[i].reg,
-				    qc8998gcc_branches[i].bit);
 			}
 			sc->sc_branch_count[i]++;
+			if (slot >= 0)
+				sc->sc_root_count[slot]++;
 		} else {
 			if (sc->sc_branch_count[i] > 0)
 				sc->sc_branch_count[i]--;
 			if (sc->sc_branch_count[i] == 0) {
 				HCLR4(sc, qc8998gcc_branches[i].reg,
 				    qc8998gcc_branches[i].bit);
-				if (slot >= 0 &&
-				    cmd_rcgr + 4 <= sc->sc_size)
-					HCLR4(sc, cmd_rcgr +
-					    QCGCC8998_RCG_CMD_OFF,
-					    QCGCC8998_CMD_ROOT_EN);
+				if (slot >= 0) {
+					if (sc->sc_root_count[slot] > 0)
+						sc->sc_root_count[slot]--;
+					if (sc->sc_root_count[slot] == 0 &&
+					    cmd_rcgr + 4 <= sc->sc_size)
+						HCLR4(sc, cmd_rcgr +
+						    QCGCC8998_RCG_CMD_OFF,
+						    QCGCC8998_CMD_ROOT_EN);
+				}
 			}
 		}
 		return;
@@ -576,12 +584,18 @@ qc8998gcc_enable(void *cookie, uint32_t *cells, int on)
 		cmd_rcgr = qc8998gcc_uart_cmd_rcgr[slot];
 		if (cmd_rcgr + 4 > sc->sc_size)
 			return;
-		if (on)
-			HSET4(sc, cmd_rcgr + QCGCC8998_RCG_CMD_OFF,
-			    QCGCC8998_CMD_ROOT_EN);
-		else
-			HCLR4(sc, cmd_rcgr + QCGCC8998_RCG_CMD_OFF,
-			    QCGCC8998_CMD_ROOT_EN);
+		if (on) {
+			if (sc->sc_root_count[slot] == 0)
+				HSET4(sc, cmd_rcgr + QCGCC8998_RCG_CMD_OFF,
+				    QCGCC8998_CMD_ROOT_EN);
+			sc->sc_root_count[slot]++;
+		} else {
+			if (sc->sc_root_count[slot] > 0)
+				sc->sc_root_count[slot]--;
+			if (sc->sc_root_count[slot] == 0)
+				HCLR4(sc, cmd_rcgr + QCGCC8998_RCG_CMD_OFF,
+				    QCGCC8998_CMD_ROOT_EN);
+		}
 		return;
 	}
 	/* All other IDs < NUM_CLKS: dummy-enabled no-op. */

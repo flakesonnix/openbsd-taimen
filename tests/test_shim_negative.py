@@ -469,12 +469,13 @@ class TestShimStaticGuards(unittest.TestCase):
             (r"vs later ramdisk", "later-src die"),
         ]:
             self._has(pattern, label)
-        # GAP pin: definition + exactly 3 call sites (dest-vs-DTB,
-        # dest-vs-source, dest-vs-later-source).  No dest-vs-dest and
-        # no dest-vs-reserved/shim/RAM-top call exists on disk; if one
-        # is added this pin fails so the audit is refreshed.
+        # PIN (updated for agent21 DTB-copy): definition + 5 call
+        # sites (dest-vs-DTBcopy/orig, dest-vs-source,
+        # dest-vs-later-source, scratch overlaps).  No dest-vs-dest
+        # and no dest-vs-reserved/shim/RAM-top call exists; if one is
+        # added this pin fails so the audit is refreshed.
         calls = len(re.findall(r"ranges_overlap\(", self.src))
-        self.assertEqual(calls, 4,
+        self.assertEqual(calls, 6,
                          f"ranges_overlap sites changed: {calls}")
 
     def test_entry_esym_and_block_asserts(self):
@@ -509,22 +510,21 @@ class TestShimStaticGuards(unittest.TestCase):
             self._has(pattern, label)
 
     def test_known_gaps_pinned_on_disk(self):
-        # No DTB copy-to-scratch (agent21): the word must stay absent
-        # and x2 must still be the original dtb_pa.  docs/boot-shim.md
-        # lists the copy as an unimplemented gap (spec item 1 vs C.4).
+        # DTB copy-to-scratch landed (agent21, C.9): VA mode copies the
+        # FDT and passes the copy PA in x2; physical mode unchanged.
         low = self.src.lower()
-        self.assertNotIn("scratch", low)
-        self.assertNotIn("dtb_copy", low)
-        self.assertNotIn("dtbcopy", low)
+        self.assertIn("scratch", low)
+        self.assertIn("kernel_dtb_pa", self.src)
         self.assertRegex(self.src, r'"mov x2, %2[^"]*"', )
-        self.assertRegex(self.src, r'"r"\(dtb_pa\)')
+        self.assertRegex(self.src, r'"r"\(kernel_dtb_pa\)')
         # Shim parses only /chosen: no /memory or /reserved-memory
         # node-name comparisons anywhere in the source.
         self.assertIsNone(re.search(r'str_eq\([^)]*"memory"\)', self.src))
         self.assertNotIn("reserved-memory", self.src)
         self.assertNotIn("reserved_memory", self.src)
-        # No dtb_pa alignment assert despite the L158-159 comment.
-        self.assertIsNone(re.search(r"dtb_pa\s*&\s*", self.src))
+        # No dtb_pa alignment assert despite the L158-159 comment
+        # (bare `dtb_pa &&` logic ops excluded by the [~7] anchor).
+        self.assertIsNone(re.search(r"dtb_pa\s*&\s*[~7]", self.src))
         # SCTLR is read+logged but never written/enforced by the shim.
         self.assertNotIn("msr sctlr", self.src.lower())
         # entry.S sets the stack and calls shim_main; it does not

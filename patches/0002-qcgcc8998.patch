@@ -55,12 +55,40 @@ patches/0001-qcuartdm-driver.patch on the same pristine tree
 
 ====================================================================
 
+diff --git a/sys/arch/arm64/conf/GENERIC b/sys/arch/arm64/conf/GENERIC
+index 8ffa867..f3434eb 100644
+--- a/sys/arch/arm64/conf/GENERIC
++++ b/sys/arch/arm64/conf/GENERIC
+@@ -357,6 +357,7 @@ qccpucp*	at fdt?
+ qcdrm*		at fdt?
+ qcdpc*		at fdt?
+ qcdwusb*	at fdt?
++qc8998gcc*	at fdt?
+ qcgpio*		at acpi?
+ qcgpio*		at fdt? early 1
+ qciic*		at acpi?
+diff --git a/sys/dev/fdt/files.fdt b/sys/dev/fdt/files.fdt
+index dcad303..54165a6 100644
+--- a/sys/dev/fdt/files.fdt
++++ b/sys/dev/fdt/files.fdt
+@@ -744,6 +744,11 @@ device	qcdwusb: fdt
+ attach	qcdwusb at fdt
+ file	dev/fdt/qcdwusb.c		qcdwusb
+ 
++# Qualcomm GCC MSM8998 clock controller (enable-only v0)
++device	qc8998gcc: fdt
++attach	qc8998gcc at fdt
++file	dev/fdt/qc8998gcc.c	qc8998gcc
++
+ # Qualcomm GPIO controller
+ attach	qcgpio at fdt with qcgpio_fdt
+ file	dev/fdt/qcgpio_fdt.c		qcgpio
 diff --git a/sys/dev/fdt/qc8998gcc.c b/sys/dev/fdt/qc8998gcc.c
 new file mode 100644
-index 0000000..c2acbeb
+index 0000000..877f6ab
 --- /dev/null
 +++ b/sys/dev/fdt/qc8998gcc.c
-@@ -0,0 +1,588 @@
+@@ -0,0 +1,602 @@
 +/*
 + * Copyright (c) 2026 TODO <TODO@openbsd.org>
 + *
@@ -322,6 +350,8 @@ index 0000000..c2acbeb
 +	uint32_t		 sc_uart_freq[6];
 +	/* Provider-side enable refcount per qc8998gcc_branches[] row. */
 +	int			 sc_branch_count[8];
++	/* Shared ROOT_EN refcount per UART slot (gated + SRC paths). */
++	int			 sc_root_count[6];
 +};
 +
 +#define	HREAD4(sc, reg)	(bus_space_read_4((sc)->sc_iot, (sc)->sc_ioh, (reg)))
@@ -605,26 +635,32 @@ index 0000000..c2acbeb
 +		cmd_rcgr = (slot >= 0) ? qc8998gcc_uart_cmd_rcgr[slot] : 0;
 +		if (on) {
 +			if (sc->sc_branch_count[i] == 0) {
-+				if (slot >= 0 &&
++				HSET4(sc, qc8998gcc_branches[i].reg,
++				    qc8998gcc_branches[i].bit);
++				if (slot >= 0 && sc->sc_root_count[slot] == 0 &&
 +				    cmd_rcgr + 4 <= sc->sc_size)
 +					HSET4(sc, cmd_rcgr +
 +					    QCGCC8998_RCG_CMD_OFF,
 +					    QCGCC8998_CMD_ROOT_EN);
-+				HSET4(sc, qc8998gcc_branches[i].reg,
-+				    qc8998gcc_branches[i].bit);
 +			}
 +			sc->sc_branch_count[i]++;
++			if (slot >= 0)
++				sc->sc_root_count[slot]++;
 +		} else {
 +			if (sc->sc_branch_count[i] > 0)
 +				sc->sc_branch_count[i]--;
 +			if (sc->sc_branch_count[i] == 0) {
 +				HCLR4(sc, qc8998gcc_branches[i].reg,
 +				    qc8998gcc_branches[i].bit);
-+				if (slot >= 0 &&
-+				    cmd_rcgr + 4 <= sc->sc_size)
-+					HCLR4(sc, cmd_rcgr +
-+					    QCGCC8998_RCG_CMD_OFF,
-+					    QCGCC8998_CMD_ROOT_EN);
++				if (slot >= 0) {
++					if (sc->sc_root_count[slot] > 0)
++						sc->sc_root_count[slot]--;
++					if (sc->sc_root_count[slot] == 0 &&
++					    cmd_rcgr + 4 <= sc->sc_size)
++						HCLR4(sc, cmd_rcgr +
++						    QCGCC8998_RCG_CMD_OFF,
++						    QCGCC8998_CMD_ROOT_EN);
++				}
 +			}
 +		}
 +		return;
@@ -639,12 +675,18 @@ index 0000000..c2acbeb
 +		cmd_rcgr = qc8998gcc_uart_cmd_rcgr[slot];
 +		if (cmd_rcgr + 4 > sc->sc_size)
 +			return;
-+		if (on)
-+			HSET4(sc, cmd_rcgr + QCGCC8998_RCG_CMD_OFF,
-+			    QCGCC8998_CMD_ROOT_EN);
-+		else
-+			HCLR4(sc, cmd_rcgr + QCGCC8998_RCG_CMD_OFF,
-+			    QCGCC8998_CMD_ROOT_EN);
++		if (on) {
++			if (sc->sc_root_count[slot] == 0)
++				HSET4(sc, cmd_rcgr + QCGCC8998_RCG_CMD_OFF,
++				    QCGCC8998_CMD_ROOT_EN);
++			sc->sc_root_count[slot]++;
++		} else {
++			if (sc->sc_root_count[slot] > 0)
++				sc->sc_root_count[slot]--;
++			if (sc->sc_root_count[slot] == 0)
++				HCLR4(sc, cmd_rcgr + QCGCC8998_RCG_CMD_OFF,
++				    QCGCC8998_CMD_ROOT_EN);
++		}
 +		return;
 +	}
 +	/* All other IDs < NUM_CLKS: dummy-enabled no-op. */
