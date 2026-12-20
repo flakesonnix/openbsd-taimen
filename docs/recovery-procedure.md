@@ -35,10 +35,11 @@ Archive: `taimen-rp1a.201005.004.a1-factory-2f5c4987.zip`,
 1,796,456,164 B, expected SHA-256
 `2f5c4987a8e1c29bb2843d7f7d36721d52f2eb25a0fe4c74b3590e34a06eb44f`.
 Matches build `RP1A.201005.004.A1` (6934943), bootloader `TMZ30m`,
-baseband `g8998-00034-2006052136` **[VERIFIED-HOST]** (local copy at
-`/tmp/opencode/taimen-factory/` re-hashed this session; `/tmp` is
-ephemeral and per-host — re-verify on the host that will run
-fastboot, and keep a durable copy outside git).
+baseband `g8998-00034-2006052136` **[VERIFIED-HOST]** (D.5: durable copy on fastboot host P53 at
+`/mnt/data/taimen-factory/` re-hashed, `verify_backup.sh` PASS
+there; `/tmp/opencode/taimen-factory/` staging copy is ephemeral
+and per-host — always re-verify on the host that will run
+fastboot).
 
 | Reference | Form | Match |
 |---|---|---|
@@ -81,9 +82,9 @@ Stock `vbmeta.img`: SHA256_RSA2048, rollback_index 0, **flags 0**
 - **[ASSUMED]** Device state still matches the 2026-12-19 report
   (locked, `green`, slot `_b`, `TMZ30m`, stock fingerprint). OTAs
   swap slots and bump versions; re-check fresh (§2, §3.2). The
-  LineageOS-vs-stock discrepancy is unresolved
-  (`device/hardware-report.md:7-14`) — archive choice is matched to
-  the *self-reported* build only.
+  LineageOS-vs-stock discrepancy is **resolved (D.1: stock)**
+  (`device/hardware-report.md` owner note + addendum) — archive
+  choice is matched to the resolved stock build `RP1A.201005.004.A1`.
 - **[ASSUMED]** `fastboot boot` writes nothing and wipes nothing
   (RAM-only, non-persistent) — project design invariant
   (`docs/hardware-test-plan.md:8`), never yet exercised on this
@@ -110,28 +111,34 @@ live facts.
 - **Backup complete or device declared sacrificial** —
   `docs/backup-checklist.md` §0–§12 (verify-by-opening, §9; two
   independent copies; §11 discrepancy step; §12 sign-off). Gate 7
-  was **BLOCKED** at audit: checklist existed, 0/50 ticked
-  (`docs/hardware-readiness.md` Gate 7). Host helper:
-  `tools/verify_backup.sh` (host-only; prints ticks unchecked).
-- **OS identity resolved** — Gate 8 (**BLOCKED** at audit):
-  fresh read-only re-check appended to `device/hardware-report.md`;
-  recovery build re-chosen from the *resolved* identity before
-  trusting the §0 archive for that unit
-  (`docs/hardware-readiness.md` Gate 8; `docs/unlock-decision.md` §6).
-- **Unlockability proven** — Gate 9 (**PENDING** at audit):
-  Phase D `fastboot getvar` set after reboot consent; OEM-unlock
-  toggle present on *this* unit (Verizon exclusion)
-  (`docs/unlock-decision.md` §6/§8).
+  status (D.7, 2026-12-20): checklist itself **4/50** (files scope:
+  photos/videos, documents/downloads, contacts `.vcf`; Music
+  excluded by owner); remainder covered by the owner's typed
+  partial-sacrifice/data-loss acknowledgement in
+  `docs/unlock-decision.md` §7 — not backed up, not ticked. Host
+  helper: `tools/verify_backup.sh` (host-only; prints ticks unchecked).
+- **OS identity resolved** — Gate 8 (**RESOLVED**, D.1 stock
+  verdict appended to `device/hardware-report.md`); recovery build
+  matched to the resolved stock identity before trusting the §0
+  archive for that unit (`docs/unlock-decision.md` §6).
+- **Unlockability** — Gate 9 (D.7 status): Phase D `fastboot
+  getvar` recorded (D.2; ABL answers only `product`); toggle
+  present/supported on *this* unit (`supported=1`, previous
+  `allowed=0`) and **owner-confirmed enabled 2026-12-20 — no new
+  readback in D.7** (`docs/unlock-decision.md` §6/§8).
 - **Recovery capability in hand** — Gate 6 possession check
-  (**PENDING** at audit): resolved-build factory image downloaded +
-  SHA-256 verified on durable storage (not only `/tmp`),
-  `adb`/`fastboot` present, USB-C cereal cable on hand
-  (`docs/hardware-readiness.md` Gate 6; `docs/unlock-decision.md` §5).
+  (**DONE**, D.5): resolved-build factory image SHA-256 verified on
+  durable storage (P53 `/mnt/data/taimen-factory/`, not only
+  `/tmp`), `adb`/`fastboot` present on P53, serial-free diagnostics
+  ready (CDC ACM primary; cereal optional fallback only, not
+  required) (`docs/unlock-decision.md` §5/§6).
 - **GO criteria overall** — `docs/unlock-decision.md` §6–§7:
-  current recommendation there is **NO-GO**; any unticked pre-unlock
-  box at signing ⇒ NO-GO, and the unlock command itself needs
-  renewed consent at execution time. This recovery procedure does
-  **not** substitute for that packet.
+  D.7 documented the owner's data-loss acknowledgement (Gate 7
+  declaration alternative) and owner-confirmed OEM toggle, so the
+  packet is ready for a *separate final decision*; execution
+  remains **NO-GO** until the §7 GO box, Gate 5/Gates 3/4
+  acceptances and the renewed consent line are signed. This
+  recovery procedure does **not** substitute for that packet.
 - **Host-side dry run** — `tools/recovery_dryrun.sh` (host-only,
   never invokes `adb`/`fastboot`): SHA-256 + `unzip -t` at both ZIP
   levels + inventory + `android-info.txt` vs the docs device record.
@@ -339,7 +346,7 @@ Labels show what is established vs assumed for that row.
 | 2 | **ARB downgrade** — flashing bootloader/`vbmeta` below fused/stored rollback baseline **[VERIFIED-DOC mechanism (QFPROM/TZ-backed); ASSUMED consequence for this unit — never observed, nothing flashed yet]** | Pre-flash: §3.2 `version-bootloader` newer than `TMZ30m`, or `avb_stored_rollback_indexes` > stock `vbmeta` rollback_index 0 **[VERIFY-AT-TIME]**. During: ABL/fastboot rejects the flash **[VERIFY-AT-TIME]**. Post-downgrade (worst case): device will not boot at all ⇒ row 3. | Prevention only — there is no known undo once a fuse/rollback counter has advanced. If ABL still responds and rejection happened *before* any write: stop, obtain a factory archive at/above the device's current bootloader/baseband/rollback baseline, re-run §3.1 checks against it. Do not force the §0 (2020) archive onto a newer-baseline device on the assumption `require …=TMZ30m` means "minimum" **[UNKNOWN, §1]**. | **STOP before §3.4 step 10/14** if step 7 baselines exceed the archive's. Never retry a rejected bootloader/`vbmeta` flash with variations. Never downgrade, never `unlock_critical`, never create slot/bootloader-version skew deliberately. |
 | 3 | **EDL brick** — ABL/XBL execution lost; no fastboot, no boot logo **[VERIFIED-DOC: no signed firehose known for retail taimen; recovery UNKNOWN]** | Host-side only: no `fastboot devices` entry, no logo/charging UI; `lsusb` shows Qualcomm HS-USB QDLoader 9008 (`05c6:9008`) **[VERIFY-AT-TIME]**. First rule out cable/port/charger (host-side swaps, no writes). | **None known — this row is a STOP, not a procedure** (`research/recovery-plan.md` §4-C/§8.2). Owner decision among: professional repair/service; sourcing a *verified-signed* taimen programmer through proper channels (none known today); or accepting the loss. Any future EDL write would itself need per-partition `[OWNER-AUTH REQUIRED — DEVICE-CHANGING]` with taimen layout (`xbl_a/b`, `abl_a/b`, …) verified beforehand. | Do not download/flash random or unsigned `prog_*` firehose loaders (rejected by fused PBL/XBL auth; wrong-layout writes can deepen the brick). Do not short test points / open the device on speculation. Do not flash `xbl`/`abl` experimentally — prevention (never flash firmware partitions, §3.4 step 13) is the EDL plan. |
 | 4 | **Watchdog loop** — repeated reset cycle during/after an experimental boot **[VERIFIED-DOC expectation: `docs/hardware-test-plan.md:35-36` judges silent-shim boots by ramoops + watchdog loop; ASSUMED shape on HW]** | Device cycles (logo/shim banner repeats, or resets before Android) instead of settling; UART/ramoops show the same early record each pass. RAM-only `fastboot boot` experiments loop *without* slot damage; a flashed slot can loop persistently. | RAM-only case: stop sending boots; reboot to the stock slot (`adb reboot`/`fastboot reboot` per §3 tags) — nothing persistent to repair. Captured ramoops/UART record ⇒ back to probe triage (`docs/hardware-test-plan.md:39-41`: marker+hang ⇒ DTB/memory-map). Flashed-slot case: ABL alive ⇒ §3.3 or §3.4. | Do not keep flashing variants hoping the loop clears. Do not relock to "stabilize" it. Do not escalate a loop into firmware-partition flashes. Count/record loops, then stop and triage read-only. |
-| 5 | **No-console boot** — kernel/shim output never reaches UARTDM **[VERIFIED-DOC risk: dead-clock ⇒ unbounded `cnputc` spin ⇒ "bootloader output, then silence", indistinguishable from codec/PA failure (`docs/unlock-decision.md` §2; `docs/hardware-readiness.md` Gate 5); ASSUMED on HW — UART clock/pin handoff UNKNOWN]** | No marker/attach line on cereal cable @115200n8 (`0xc1b0000`); possible shapes: total silence after ABL, shim banner then silence, or live console with no `qcuartdm` attach line (correct when DTBO leaves UART `status="disabled"` — do not debug as a miss). Codec/PA failure (no marker at all) looks identical from outside ⇒ treat as one no-marker class first. | Judge by the second channel: ramoops `0xb0000000` record + shim's own polled-UARTDM prints (`boot/uart.c`) (`docs/hardware-test-plan.md:28-30,35-38`). RAM-only experiments: reboot to stock slot, nothing to repair. Verify cable/host settings host-side. Accept ramoops-only first light or stop — console absence alone never justifies flashing. | No `flash`/`erase`/`set_active` to chase console output. No blind codec/PA guessing beyond the authorized probe sweep (P1/P2/P0/P3, `docs/hardware-test-plan.md`). No relock. If neither UART nor ramoops yields a record, stop: that is a probe result, not a licence to escalate. |
+| 5 | **No-console boot** — kernel/shim output never reaches the CDC ACM console (or optional UARTDM) **[VERIFIED-DOC risk: dead-clock ⇒ unbounded `cnputc` spin ⇒ "bootloader output, then silence", indistinguishable from codec/PA failure (`docs/unlock-decision.md` §2; `docs/hardware-readiness.md` Gate 5); ASSUMED on HW — UART clock/pin handoff UNKNOWN]** | No marker/attach line on CDC ACM (and none on cereal cable @115200n8 (`0xc1b0000`) if attached); possible shapes: total silence after ABL, shim banner then silence, or live console with no `qcuartdm` attach line (correct when DTBO leaves UART `status="disabled"` — do not debug as a miss). Codec/PA failure (no marker at all) looks identical from outside ⇒ treat as one no-marker class first. | Judge by the second channel: ramoops `0xb0000000` record + shim's own polled-UARTDM prints (`boot/uart.c`) (`docs/hardware-test-plan.md:28-30,35-38`). RAM-only experiments: reboot to stock slot, nothing to repair. Verify cable/host settings host-side. Accept ramoops-only first light or stop — console absence alone never justifies flashing. | No `flash`/`erase`/`set_active` to chase console output. No blind codec/PA guessing beyond the authorized probe sweep (P1/P2/P0/P3, `docs/hardware-test-plan.md`). No relock. If neither UART nor ramoops yields a record, stop: that is a probe result, not a licence to escalate. |
 
 ## 7. Authorization restatement
 

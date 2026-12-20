@@ -22,8 +22,9 @@
 > 2FA/authenticator, accounts, eSIM, Wi-Fi, second photo copy and
 > final-verify pass still open. Factory archive now durable on the
 > fastboot host (P53 `/mnt/data/taimen-factory/`, SHA-256 verified).
-> Recommendation remains **NO-GO** until the remainder is completed
-> or the owner signs the sacrificial declaration for it (§7).
+> Recommendation remains **NO-GO for execution** (§7: owner
+> data-loss acknowledgement documented 2026-12-20 (D.7); execution
+> release is a separate final decision).
 
 Device: Google Pixel 2 XL (`taimen`, MSM8998, slot `_b` at last report,
 bootloader `TMZ30m`, LOCKED, verified boot `green` — see
@@ -133,10 +134,12 @@ measure them — but the owner must sign knowing they are open:
   (`RP1A.201005.004.A1`) are settled; checklist §11 formal ticks and
   the §12 sign-off remain open (see §4).
 - **OEM-unlock availability (Gate 9).** `ro.oem_unlock_supported=1`
-  but `sys.oem_unlock_allowed=0` (checked 2026-12-20): the toggle
-  exists on this unit (no Verizon-style absence) but is currently
-  **not enabled** — the owner must enable *OEM unlocking* in
-  Developer options (D.6) before `fastboot flashing unlock` works.
+  but `sys.oem_unlock_allowed=0` at last readback: the toggle
+  exists on this unit (no Verizon-style absence). The owner
+  confirmed 2026-12-20 (D.7) that *OEM unlocking* is now enabled in
+  Developer options — **no new ADB/fastboot readback was performed
+  for D.7** (previous readback: `allowed=0`); re-check
+  `sys.oem_unlock_allowed=1` read-only at execution time (§8).
   ABL fastboot `getvar` is minimal (D.2: only `product` answered;
   `unlocked`/`current-slot`/`version-bootloader` unavailable), so
   toggle state is read from the Android prop, not getvar.
@@ -176,9 +179,10 @@ app-internal documents, sample-render checks, contacts account-sync,
 messages, call history, app data (WhatsApp etc.), accounts/2FA
 recovery codes, authenticator migration, eSIM/carrier info, Wi-Fi
 passwords, final verify-by-opening pass, §0/§10/§11 formal ticks and
-§12 sign-off. Gate 7 therefore remains **BLOCKED** for GO unless the
-owner signs the sacrificial declaration (§7) for everything in this
-remainder. The checklist explicitly does not authorize an unlock; it
+§12 sign-off. Gate 7's criterion is met via the §7 partial-sacrifice
+declaration for everything in this remainder (owner typed
+acknowledgement 2026-12-20, §7); the checklist itself remains 4/50
+and no remaining category is thereby marked backed-up. The checklist explicitly does not authorize an unlock; it
 only records that backups were made and verified by opening the files.
 
 GO requires either (a) the checklist worked to completion and
@@ -233,28 +237,29 @@ are cited so the owner can audit the evidence behind each line.
 
 Pre-unlock gates — must be DONE before signing GO:
 
-- [ ] **Gate 7 — Backup complete or device declared sacrificial.**
+- [x] **Gate 7 — Backup complete or device declared sacrificial.**
       `docs/backup-checklist.md` §0–§12 fully ticked/verified, or the
-      sacrificial-device declaration signed in §7. (Status today:
-      BLOCKED — 4/50 ticked; remainder per §4.)
-- [ ] **Gate 8 — LineageOS-vs-stock discrepancy resolved.** Fresh
+      sacrificial-device declaration signed in §7. (Status: met via
+      the declaration alternative — checklist itself remains 4/50;
+      owner typed acknowledgement 2026-12-20, §7; remainder per §4.)
+- [x] **Gate 8 — LineageOS-vs-stock discrepancy resolved.** Fresh
       read-only re-check (`docs/debugging.md` Phase C set) appended,
       dated and sanitized to `device/hardware-report.md`; the
       resolution (stock / lineage / other slot-device) written down
       and the recovery build re-chosen from the resolved identity.
       (Status today: RESOLVED substantively by D.1 stock verdict;
       formal §11 ticks + §12 sign-off remain.)
-- [ ] **Gate 9 — OEM unlockability proven.** Phase D `fastboot
+- [x] **Gate 9 — OEM unlockability proven.** Phase D `fastboot
       getvar` set collected after explicit reboot consent
       (`docs/debugging.md` Phase D): `unlocked=[no]`,
       `current-slot` consistent with the `_b` fallback plan, and the
       OEM-unlocking toggle confirmed present/available on *this*
-      unit (Verizon exclusion). (Status today: PARTIAL — D.2 getvar
-      done; ABL answers only `product`. `supported=1` /
-      `allowed=0`: toggle exists but is off. Remaining: owner enables
-      OEM unlocking in Developer options (D.6) and `allowed=1` is
-      re-checked before unlock execution.)
-- [ ] **Gate 6 (possession) — Recovery capability in hand.** Resolved-
+      unit (Verizon exclusion). (Status: met on owner confirmation —
+      D.2 getvar done; ABL answers only `product`. `supported=1`
+      (read), previous `allowed=0`, owner confirmed 2026-12-20 that
+      OEM unlocking is now enabled (D.7; no new readback in D.7).
+      Execution-time read-only `allowed=1` re-check remains in §8.)
+- [x] **Gate 6 (possession) — Recovery capability in hand.** Resolved-
       build factory image downloaded + SHA-256 verified on durable
       storage (not only `/tmp`; D.5 durable P53 copy verified),
       `adb`/`fastboot` available, serial-free diagnostics in place
@@ -288,14 +293,15 @@ whatever is written in §7.
 
 ## 7. Decision
 
-**Recommendation (current default): NO-GO.** Do not authorize
-bootloader unlock yet: Gate 7 blocks (4/50 — remainder needs
-completion or a sacrificial declaration), the Gate 9 toggle is
-present but not enabled (`allowed=0`), and Gate 5's serial-free
-first-light enumeration is HW-unproven. Gate 8 is resolved and
-C.9–C.12 are landed. Remaining preflight is D.5 (done, above) → D.6
-owner enables OEM unlocking → D.7 this packet's separate GO with
-explicit acceptance of total userdata loss (§3).
+**Recommendation (current default): NO-GO for execution.**
+Data-loss consent is now documented (§7 acknowledgement below;
+Gate 7 met via declaration, Gates 6/8/9 met per §6), but this D.7
+audit is **not** an execution release: the §7 GO box, the Gate 5 /
+Gates 3/4 risk acceptances, and the renewed consent line are still
+unsigned, and Gate 5's serial-free first-light enumeration remains
+HW-unproven. D.5 done; D.6 owner-confirmed enabled (no D.7
+readback); next step is a separate final owner decision (D.7
+signing), then the §8 sequence only on renewed consent.
 
 Owner: tick exactly one decision, sign and date below. A GO
 signature with any §6 pre-unlock box unticked is not a valid GO.
@@ -327,7 +333,25 @@ otherwise write "n/a — backup checklist completed"):
 > Music folder. I accept total loss of all userdata beyond the
 > backed-up scope.
 >
-> Declaration applies: ☐ yes ☐ no
+> Declaration applies: ☑ yes ☐ no
+
+**Owner acknowledgement (typed, given in conversation 2026-12-20;
+no handwritten signature is claimed or invented here):**
+
+> Ja, ich akzeptiere, dass beim Bootloader-Unlock sämtliche noch
+> nicht gesicherten Daten auf meinem Pixel 2 XL unwiederbringlich
+> gelöscht werden.
+
+Scope as enumerated above (messages, WhatsApp/app data and
+sessions, accounts, 2FA recovery codes and authenticator data not
+migrated, eSIM/carrier state, Wi-Fi passwords, app-internal
+documents, phone Music). The owner also confirmed 2026-12-20 that
+"OEM unlocking" is enabled in Android Developer options (previous
+readback `sys.oem_unlock_allowed=0`; **no new ADB/fastboot readback
+was performed for this D.7 documentation step**). This
+acknowledgement records data-loss consent only — it is not the §7
+GO signature and not a renewed execution consent (the last line
+below remains unsigned).
 
 Owner name (printed): ________________________________________
 
@@ -357,7 +381,9 @@ new owner decision. **No flashing at any point in this sequence.**
    unit / slot inconsistent with the fallback plan) — before any
    wipe has occurred.
 2. **Unlock (renewed consent, §7 last line).** With the on-device
-   OEM-unlocking toggle enabled: `fastboot flashing unlock`.
+   OEM-unlocking toggle enabled (owner-confirmed 2026-12-20;
+   re-check `sys.oem_unlock_allowed=1` read-only first):
+   `fastboot flashing unlock`.
    This wipes userdata (§3). Standard unlock only — never
    `unlock_critical`.
 3. **Probes P1/P2/P0 (dummy payloads, RAM-only).** Stock-v0-header

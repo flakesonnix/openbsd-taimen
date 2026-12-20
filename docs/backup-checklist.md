@@ -249,13 +249,13 @@ outside git; it restores the stock OS if ever needed — it restores
 |---|---|
 | File | `taimen-rp1a.201005.004.a1-factory-2f5c4987.zip` (1,796,456,164 bytes) |
 | SHA-256 | `2f5c4987a8e1c29bb2843d7f7d36721d52f2eb25a0fe4c74b3590e34a06eb44f` |
-| Location | on mireo: `/tmp/opencode/taimen-factory/` (extracted `inner/` alongside it) |
+| Location | durable on fastboot host P53: `/mnt/data/taimen-factory/taimen-rp1a.201005.004.a1-factory-2f5c4987.zip` (D.5 SHA-verified there); staging copy `/tmp/opencode/taimen-factory/` on P53 (extracted `inner/` alongside it) is ephemeral |
 | Matches | build `RP1A.201005.004.A1` (6934943), bootloader `TMZ30m` — see `../device/hardware-report.md` and `docs/boot-shim.md` |
 
 - [ ] Re-verified the archive on the host before relying on it:
 
   ```sh
-  sha256sum /tmp/opencode/taimen-factory/taimen-rp1a.201005.004.a1-factory-2f5c4987.zip
+  sha256sum /mnt/data/taimen-factory/taimen-rp1a.201005.004.a1-factory-2f5c4987.zip
   # must print: 2f5c4987a8e1c29bb2843d7f7d36721d52f2eb25a0fe4c74b3590e34a06eb44f
   ```
 - [ ] Confirmed the archive is durable, not only in `/tmp`: either a
@@ -265,6 +265,10 @@ outside git; it restores the stock OS if ever needed — it restores
   opened and checked.
 
 ## 11. Resolve the LineageOS-vs-stock discrepancy
+
+**Resolved 2026-12-20 (D.1): stock Google firmware** — see the
+resolution probe below and `device/hardware-report.md` addendum.
+The ticks in this section remain formal sign-off items (§12).
 
 The hardware report records an unresolved mismatch
 ([`device/hardware-report.md`](../device/hardware-report.md), owner

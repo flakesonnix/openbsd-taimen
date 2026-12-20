@@ -26,11 +26,16 @@ stock or misremembered. This also resolves the factory-image match
 
 ## D.0 Backup (owner-side, gating)
 
-Status: checklist exists (`docs/backup-checklist.md`, 50 items,
-**0 ticked**), host verification passes (`tools/verify_backup.sh`:
-factory archive SHA-256 verified, docs present). Remaining is
-owner action: personal data/accounts/2FA migration + verify-by-open.
-Gate: D.3/D.4 must not proceed on an unticked backup.
+Status: checklist at **4/50 ticked** (photos/videos,
+documents/downloads and contacts `.vcf` copied + count-verified to
+P53 `/mnt/data/backup-pixel2xl-2026-12-20/`; phone Music excluded
+by owner). Host verification passes (`tools/verify_backup.sh`:
+factory SHA verified on durable P53 copy + `/tmp` staging).
+Remaining categories are **consciously waived** by the owner's
+typed data-loss acknowledgement (`docs/unlock-decision.md` §7,
+2026-12-20, D.7) — they are not backed up and not ticked. Gate:
+D.3/D.4 execution still requires the separate §7 GO + renewed
+consent; the acknowledgement alone releases nothing.
 
 **Factory image ≠ backup.** The verified factory archive (SHA-256
 `2f5c4987…e44f`) proves only that the *stock restore path* is intact
@@ -73,8 +78,9 @@ P2 lz4, manifest with SHA-256s). Execution order P1 → P2 → P0
 (optional P3 negative): `fastboot boot probe_p1_gzip.img` only —
 never flash. Abort criteria and expected markers:
 `docs/hardware-test-plan.md`. Success = printed tag + register dump
-over CDC ACM gadget on an ordinary USB-C data cable (primary; C.12
-`kernel/qcdwc3dev.c`) and/or ramoops. Preconditions at probe time:
+to ramoops after warm reset (serial-free primary for probes; stock
+probes print UARTDM only if a cereal cable is attached) — CDC ACM
+is the kernel/shim channel (shim boot step), not probe output. Preconditions at probe time:
 unlocked bootloader (D.4), ordinary USB-C data cable connected, stock
 slot untouched as fallback. UARTDM/cereal remains an optional fallback
 only (`kernel/qcuartdm.c`, `research/usb-c-serial.md`) and must not
@@ -83,10 +89,15 @@ wiring is a prerequisite. Each run is a fresh explicit consent.
 
 ## D.4 Unlock decision (separate, currently NO-GO) — prerequisite for D.3
 
-Requires: D.0 complete (50/50 verified — currently **0/50**, host
-verification PASS for factory archive only) + D.1 resolved (done) +
-D.2 recorded (done) + recovery path rehearsed on paper
-(`docs/recovery-procedure.md`). Unlock itself:
+Requires (D.7 audit, 2026-12-20): D.0 scope documented at **4/50**
+with owner typed data-loss acknowledgement for the remainder
+(`docs/unlock-decision.md` §7; checklist itself unchanged) + D.1
+resolved (done) + D.2 recorded (done) + OEM unlocking
+owner-confirmed enabled (no D.7 readback; previous
+`sys.oem_unlock_allowed=0`) + recovery path on paper
+(`docs/recovery-procedure.md`). **Still missing: the separate
+final GO signature + renewed execution consent — this audit is not
+an execution release.** Unlock itself:
 `fastboot flashing unlock` → on-device confirm → **mandatory
 userdata wipe**. Standard unlock only — never `unlock_critical`,
 never relock with custom images. Sign-off in

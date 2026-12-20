@@ -5,7 +5,7 @@ fastboot + CDC ACM gadget (`kernel/qcdwc3dev.c`) + shim ramoops
 record + splash framebuffer fallback. No cereal/UART cable is a
 prerequisite. This procedure runs **no step until its gate passes**.
 Paper plan until then; see “Status” in `docs/phase-d-plan.md`
-(D.0 backup 0/50 at last report) and `docs/usb-debugging.md`.
+(D.0 backup 4/50 + D.7 owner data-loss acknowledgement at last report; execution release still separate) and `docs/usb-debugging.md`.
 
 > **NO-GO until §0 and §1 both pass.** Unlock wipes userdata once,
 > irreversibly. A normal cable, a charged phone, or spare time does
@@ -13,7 +13,7 @@ Paper plan until then; see “Status” in `docs/phase-d-plan.md`
 > `unlock_critical`, never relock with custom images. Iterate only
 > via `fastboot boot` (RAM, non-persistent); stock slot untouched.
 
-## 0. Gate A — backup 50/50 (no exceptions)
+## 0. Gate A — backup satisfied (50/50 or signed declaration)
 
 - [ ] `docs/backup-checklist.md` §0–§12 fully ticked and
       verify-by-opening done (or §12 sacrificial-device declaration
@@ -21,12 +21,16 @@ Paper plan until then; see “Status” in `docs/phase-d-plan.md`
 - [ ] Factory archive durable + SHA-256 re-verified *on the boot
       host*: `taimen-rp1a.201005.004.a1-factory-2f5c4987.zip`,
       `2f5c4987a8e1c29bb2843d7f7d36721d52f2eb25a0fe4c74b3590e34a06eb44f`
-      (factory image ≠ backup; both required). Run
+      (factory image ≠ backup; both required). Durable copy (D.5):
+      P53 `/mnt/data/taimen-factory/<same file>`, SHA-256 verified
+      there; `/tmp` copies are staging only. Run
       `tools/recovery_dryrun.sh` (host-only) — must PASS.
 - [ ] LineageOS-vs-stock resolved (D.1: stock, done 2026-12-20;
       re-check fresh if device changed) and recovery build matches
       resolved identity. OEM-unlock toggle present on *this* unit
-      (Verizon units can never unlock).
+      (Verizon units can never unlock; owner confirmed 2026-12-20
+      that OEM unlocking is enabled — no D.7 readback; previous
+      `sys.oem_unlock_allowed=0`).
 
 Any unticked item ⇒ **NO-GO**. Do not proceed to §1 “to test”.
 
