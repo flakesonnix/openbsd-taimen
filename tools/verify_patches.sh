@@ -145,7 +145,7 @@ done
 # `diff --git a/<path> b/<path>` headers, skipping `new file mode` entries.
 SEQ_PATCHES=("$ROOT"/patches/0001*.patch "$ROOT"/patches/0002*.patch \
 	"$ROOT"/patches/0003*.patch "$ROOT"/patches/0004*.patch \
-	"$ROOT"/patches/0005*.patch)
+	"$ROOT"/patches/0005*.patch "$ROOT"/patches/0006*.patch)
 if [[ ${#SEQ_PATCHES[@]} -gt 0 ]]; then
 	while IFS= read -r extra; do
 		[[ -z "$extra" ]] && continue
@@ -174,7 +174,7 @@ git -C "$WORK" commit -qm "pristine OpenBSD 8.0 mini-tree" \
 echo "pristine: committed $(git -C "$WORK" rev-parse --short HEAD)"
 
 # --- apply patches in order ---------------------------------------------------
-for seq in 0001 0002 0003 0004 0005; do
+for seq in 0001 0002 0003 0004 0005 0006; do
 	matches=("$ROOT"/patches/"${seq}"*.patch)
 	if [[ ${#matches[@]} -eq 0 ]]; then
 		echo "SKIP $seq: no patches/${seq}*.patch (missing)"

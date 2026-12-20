@@ -122,6 +122,7 @@ vioscsi*	at virtio?
 qc8998gcc*	at fdt? early 1
 qc8998tlmm*	at fdt? early 1
 qcuartdm*	at fdt?		# NEW: kernel/qcuartdm.c (needs files.fdt entry)
+qcdwc3dev*	at fdt?		# NEW: DWC3 peripheral + CDC ACM (C.12)
 qcuart*		at fdt?
 amluart*	at fdt?
 cduart*	at fdt?

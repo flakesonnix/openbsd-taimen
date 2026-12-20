@@ -8,8 +8,13 @@
 > never `unlock_critical`, never relock with custom images. Keep the
 > stock slot (`_b` at last report) bootable as fallback. Iteration only
 > via `fastboot boot` (RAM, non-persistent). Build host: mireo/P53;
-> console: USB-C cereal debug cable @115200n8, no flow control
-> (BLSP2 UART1 `0xc1b0000`) + ramoops record as backup channel.
+> debug channel = CDC ACM first, over an ordinary USB-C data cable
+> (C.12 DWC3 gadget, `kernel/qcdwc3dev.c`); cereal/UARTDM (@115200n8,
+> no flow control, BLSP2 UART1 `0xc1b0000`) is optional fallback only,
+> + ramoops record as backup channel. No cereal/USB-C debug cable,
+> UART adapter, or SBU1/SBU2 wiring is a prerequisite. (Bare shim probe
+> stubs have no gadget stack and still emit UARTDM/ramoops — see the
+> probe sequence below.)
 > If anything goes wrong (unbootable slot, fastboot rejection, ABL
 > dead): **stop and follow `research/recovery-plan.md`** (§4 decision
 > tree; §5 ABL-alive restore; §8 EDL = stop/unknown). Every
@@ -42,7 +47,8 @@ manifest is absent on mireo, build it first
 (`tools/make_probes.py --stub <shim-stub> --dtb <donor-dtb> --outdir ~/taimen-c3/probes`);
 never `fastboot boot` an unverified image. Repo references used below
 (`tools/mkbootimg_v0.py`, `tools/make_probes.py`, `kernel/qcuartdm.c`,
-`kernel/qc8998gcc.c`, `kernel/qc8998tlmm.c`, `kernel/TAIMEN{,RD}`,
+`kernel/qcdwc3dev.c`, `kernel/qc8998gcc.c`, `kernel/qc8998tlmm.c`,
+`kernel/TAIMEN{,RD}`,
 `research/uartdm-attach-test.md`, `research/recovery-plan.md`,
 `research/c9-hw-data.md`, `research/uartdm-tty-test.md`) were checked
 present in this checkout on 2026-12-20.
@@ -52,7 +58,9 @@ present in this checkout on 2026-12-20.
 Common: stock v0 header cloned (`tools/mkbootimg_v0.py`, page 4096,
 base-relative addrs), Image-header shim stub printing tag + `x0..x3`,
 CurrentEL, SCTLR, own PC, DTB magic/totalsize, `/chosen` cmdline +
-initrd bounds to UARTDM + ramoops `0xb0000000`, then spin. Built by
+initrd bounds to UARTDM (fallback) + ramoops `0xb0000000`, then spin
+(no gadget stack in the bare stub; CDC ACM is primary from the first
+real kernel onward). Built by
 `tools/make_probes.py` (one kernel-field codec per image, appended
 stock DTB, padded to 41,943,040 B); boot each image **individually**,
 in this order, via `fastboot boot ~/taimen-c3/probes/probe_p*.img`:
@@ -64,17 +72,23 @@ in this order, via `fastboot boot ~/taimen-c3/probes/probe_p*.img`:
    confirms frame-only). Not produced by `make_probes.py`; build
    manually if wanted, never let it block the sequence above.
 
-Pass criteria: tag marker on UART (or ramoops dump after reset).
+Pass criteria: tag marker on the debug channel — CDC ACM first where
+the booted image provides it (kernel stages); UART (fallback) or
+ramoops dump after reset for bare probe stubs.
 Record measured contract: load PA, DTB PA, EL, cache state, initrd
 bounds. This settles ABL codec set, KernelLoadAddress, DTB scratch
 placement — and picks the codec for the shim steps below.
 
 ## Abort criteria (explicit — stop the boot attempt, do not retry blind)
 
-Host terminal logs from power-on at 115200n8 for the whole session.
+Host terminal logs from power-on for the whole session (CDC ACM capture
+over the ordinary USB-C cable where available; 115200n8 when using the
+optional UARTDM/cereal fallback).
 "Abort" = stop capturing, reset/power-cycle the device, record the
 log + image SHA256, and triage before any retry. Signatures from
-`research/uartdm-attach-test.md` (§3 TX spins, §4 runs A–D, §6 F1–F8):
+`research/uartdm-attach-test.md` (§3 TX spins, §4 runs A–D, §6 F1–F8)
+apply to the UARTDM fallback channel (and to bare probe stubs); the
+stop/record/triage discipline is the same on CDC ACM:
 
 - **No probe marker:** no `ABL-PROBE-P*` tag (and no ramoops record
   after reset) within the capture window after `fastboot boot`
@@ -141,7 +155,8 @@ immediately before `qcuartdm*` in both `kernel/TAIMEN` and
 (e.g. `strings`) before the HW session and grep for whichever pair
 was actually built. Register/clock/pin facts: `research/c9-hw-data.md`.
 
-Expected autoconf lines on the cereal cable, in order (grep key =
+Expected autoconf lines on the debug channel (CDC ACM first; on the
+optional cereal/UARTDM fallback), in order (grep key =
 suffix + line count, **never unit numbers** — DT child order decides
 which unit is console; the console unit is *likely* `qcuartdm0`):
 
@@ -164,8 +179,10 @@ qcuartdm1 at simplebus0
   suffix means the IRQ was not established — unexpected on taimen DT
   (node carries SPI 114, `research/c9-hw-data.md` §3); flag it.
 
-Tty expectations (driver is `DV_TTY`, `kernel/qcuartdm.c`): the
-console unit also appears as a tty device — **`/dev/qcuartdm0`** when
+Tty expectations, UARTDM fallback channel (driver is `DV_TTY`,
+`kernel/qcuartdm.c`; the primary CDC ACM path provides its own tty via
+`kernel/qcdwc3dev.c`): the console unit also appears as a tty device —
+**`/dev/qcuartdm0`** when
 the console unit is 0 (otherwise `/dev/qcuartdm<console-unit>`), with
 `/dev/console` routed to the same unit via `cn_dev`. Ordered HW
 checks (full procedure: `research/uartdm-tty-test.md` §4 HW1–HW6):

@@ -1,11 +1,13 @@
 # OpenBSD on Google Pixel 2 XL (taimen)
 
-> **Status: Phase C.9 in progress — C.9 drivers written, lead VM build
-> verification pending; last verified milestone is C.8 (QEMU).**
-> The boot shim and C.8 OpenBSD kernels built from this repo boot under
-> QEMU. C.9 adds GCC/TLMM/UARTDM-tty sources (below), but no `config(8)`/
-> arm64 tree build of them is lead-verified yet, and nothing has run on a
-> real phone: bootloader locked, nothing flashed, unlocking not authorized.
+> **Status: Phase C.12 in progress — DWC3 gadget/CDC ACM driver written
+> and VM-built; inert on QEMU `virt`, hardware-unverified.**
+> The boot shim and TAIMEN OpenBSD kernels built from this repo boot under
+> QEMU. C.12 adds a DWC3 peripheral gadget + CDC ACM tty
+> (`kernel/qcdwc3dev.c`, below) so the primary debug path is serial-free:
+> an ordinary USB-C data cable, with UARTDM/cereal only as an optional
+> fallback. Nothing has run on a real phone: bootloader locked, nothing
+> flashed, unlocking not authorized.
 > See [What does NOT work yet](#what-does-not-work-yet) and [safety rules](#safety-rules-binding).
 
 ## What is this
@@ -70,6 +72,17 @@ QEMU `virt`), with serial logs and exact commands recorded in the repo:
   UARTDM tty wedge on top of the polled console (`kernel/qcuartdm.c`,
   updated `patches/0001-qcuartdm-driver.patch`); `TAIMEN`/`TAIMENRD` list
   all three. Patch headers record apply-checks only — no tree build yet. See `research/c9-review.md`.
+- [ ] **C.12 serial-free DWC3 gadget/CDC ACM driver written + VM-built;
+  hardware-unverified** — DWC3 peripheral (device-mode) gadget + CDC ACM
+  tty (`kernel/qcdwc3dev.c`, `patches/0006-qcdwc3dev.patch`, wired into
+  `kernel/TAIMEN`/`TAIMENRD`) makes an ordinary USB-C data cable the
+  primary debug console: no cereal/USB-C debug cable, UART adapter, or
+  SBU1/SBU2 wiring needed. Inert on QEMU `virt` (no DWC3 to attach to),
+  not yet run on hardware. Evidence:
+  `tests/fixtures/taimenrd-c12-boot.log`,
+  `tests/test_cdc_acm_desc.py`, `research/c12-cdc-acm.md`. UARTDM/cereal
+  (`kernel/qcuartdm.c`) remains optional fallback only — see
+  `docs/hardware-test-plan.md` and `docs/phase-d-plan.md`.
 - [x] **Stock boot image fully decoded offline** — header format,
   LZ4/GZIP fields, DTBO entries, cmdline; host tools parse and rebuild
   it. Evidence: `tools/bootimg_info.py`, `tools/mkbootimg_v0.py`,
@@ -96,9 +109,10 @@ bootloader version, slot `_b`, locked state — see
 - [ ] **No root filesystem on the TAIMEN kernel yet** — it stops at
   `root device:` (expected for its current config; the stock `bsd.rd`
   installer prompt is the demo path above).
-- [ ] **No device drivers beyond early console + written C.9 drafts**
-  — storage (UFS), USB, display, touch, Wi-Fi, audio, GPU, SMP are all
-  future milestones (`docs/bringup-roadmap.md` M4–M6).
+- [ ] **No device drivers beyond early console + written C.9/C.12 drafts**
+  — storage (UFS), USB host, display, touch, Wi-Fi, audio, GPU, SMP are
+  all future milestones (`docs/bringup-roadmap.md` M4–M6); the C.12 DWC3
+  gadget is written/VM-built above but hardware-unverified.
 - [ ] **Shim device gaps** — DTB is patched in place (bootargs only),
   not copied to scratch with `stdout-path` fixup; ABL payload
   classification depends on the probes above.
@@ -137,8 +151,8 @@ Development shell (adb/fastboot/dtc/qemu, read-only diagnostics):
 | Path | What is in it |
 |---|---|
 | `boot/` | Freestanding AArch64 boot shim (entry, ELF loader, UART) + its README |
-| `kernel/` | OpenBSD kernel work: `TAIMEN`/`TAIMENRD` configs; `qcuartdm` (console+tty), `qc8998gcc`, `qc8998tlmm` drivers |
-| `patches/` | Upstream-ready patch queue (`0001` qcuartdm, `0002` GCC, `0003` TLMM) |
+| `kernel/` | OpenBSD kernel work: `TAIMEN`/`TAIMENRD` configs; `qcuartdm` (console+tty), `qc8998gcc`, `qc8998tlmm`, `qcdwc3dev` (DWC3 gadget/CDC ACM) drivers |
+| `patches/` | Upstream-ready patch queue (`0001` qcuartdm, `0002` GCC, `0003` TLMM, `0006` DWC3 gadget/CDC ACM) |
 | `tools/` | Host tools: bootimg parser/builder, FDT checkers, QEMU harness, OpenBSD VM builder |
 | `tests/` | Python unit tests, QEMU regression runner, payload fixtures, boot logs |
 | `docs/` | Design docs: boot shim, hardware, boot process, device tree, driver matrix, roadmap |
@@ -184,7 +198,8 @@ Remote: [github.com/flakesonnix/openbsd-taimen](https://github.com/flakesonnix/o
 ## Where to go next
 
 - [`docs/boot-shim.md`](docs/boot-shim.md) — shim design spec and the
-  phase-by-phase verified evidence (C.2–C.8; C.9 drivers pending VM build).
+  phase-by-phase verified evidence (C.2–C.12; C.12 gadget VM-built,
+  hardware-unverified).
 - [`docs/hardware-test-plan.md`](docs/hardware-test-plan.md) — the
   gated first-on-device probe sequence (P1/P2/P0 codec probes).
 - [`docs/bringup-roadmap.md`](docs/bringup-roadmap.md) — milestones

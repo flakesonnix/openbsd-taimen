@@ -261,6 +261,35 @@ clock programming on HW, USB host (DWC3 compat patch 0004 ready).
 - Recommendation remains **NO-GO** for unlock (ABL probes pending).
   Details: `docs/c10-hardware-preflight.md`, `docs/uartdm-bringup.md`.
 
+## Phase C.12 — serial-free bring-up (USB gadget path)
+
+No Cereal/UART/SBU prerequisite: first hardware boot debug channel
+is USB CDC ACM over a normal USB-C cable.
+
+- OpenBSD 8.0 has **no** USB device-mode framework (host-only);
+  `kernel/qcdwc3dev.c` is a new minimal polled DWC3 peripheral
+  driver (EP0 enumeration + CDC ACM tty, HS-only, bounded waits,
+  `dr_mode=peripheral` gate so xHCI host keeps the node otherwise).
+  Descriptors byte-verified (`tests/test_cdc_acm_desc.py`); EP
+  mapping phys OUT4/IN5/NOTIFY3, DALEPENA RMW, line-coding length
+  gate, TX ring offsets — all review-fixed (G6).
+- QEMU 11.1.2 cannot emulate DWC3 peripheral (Versal wrapper is
+  host xHCI) — validation is host descriptor/protocol tests +
+  clean-skip on virt + VM build. **HW-unverified.**
+- Shim: reserved-memory-aware placement + GCC poke (C.11) plus
+  ramoops diagnostic record (warm-reset only, guarded writes).
+- Framebuffer fallback ladder FB0–FB2 documented
+  (`research/c12-framebuffer.md`); USB networking (ECM) planned,
+  SSH via `192.168.77.2` after NET2 (`docs/usb-networking.md`).
+- Final artifact: `bsd.rd.taimen` 15,860,051 B, SHA256
+  `73155983…4840`; EL1 QEMU boot PASS
+  (`tests/fixtures/taimenrd-c12-boot.log`).
+- Docs: `docs/serial-free-bringup.md`, `docs/msm8998-usb-device-mode.md`,
+  `docs/usb-cdc-acm.md`, `docs/usb-networking.md`,
+  `docs/usb-debugging.md`, `docs/serial-free-hardware-test.md`.
+  Cereal/UARTDM remain optional fallback only.
+- Unlock remains NO-GO (backup 0/50, ABL probes pending).
+
 ## Phase C.3 implementation status (15-agent parallel build, verified)
 
 Host prototype built with `aarch64-none-elf-` GCC (nixpkgs

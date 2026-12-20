@@ -73,9 +73,13 @@ P2 lz4, manifest with SHA-256s). Execution order P1 → P2 → P0
 (optional P3 negative): `fastboot boot probe_p1_gzip.img` only —
 never flash. Abort criteria and expected markers:
 `docs/hardware-test-plan.md`. Success = printed tag + register dump
-on cereal cable / ramoops. Preconditions at probe time: unlocked
-bootloader (D.4), cereal debug cable connected for UARTDM output,
-stock slot untouched as fallback. Each run is a fresh explicit consent.
+over CDC ACM gadget on an ordinary USB-C data cable (primary; C.12
+`kernel/qcdwc3dev.c`) and/or ramoops. Preconditions at probe time:
+unlocked bootloader (D.4), ordinary USB-C data cable connected, stock
+slot untouched as fallback. UARTDM/cereal remains an optional fallback
+only (`kernel/qcuartdm.c`, `research/usb-c-serial.md`) and must not
+gate D.3/D.4; no cereal/USB-C debug cable, UART adapter, or SBU1/SBU2
+wiring is a prerequisite. Each run is a fresh explicit consent.
 
 ## D.4 Unlock decision (separate, currently NO-GO) — prerequisite for D.3
 

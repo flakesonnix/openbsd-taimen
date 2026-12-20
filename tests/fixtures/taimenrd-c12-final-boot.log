@@ -1,0 +1,5 @@
+
+shim: Pixel 2XL boot shim
+shim: dtb_pa=0x0000000000000000
+
+ERROR: shim: null dtb_pa

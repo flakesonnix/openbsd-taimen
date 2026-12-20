@@ -185,13 +185,20 @@ void shim_main(unsigned long dtb_pa)
 	unsigned long resv_addr[32], resv_size[32];
 	int resv_count = 0;
 	int memory_depth = -1, resv_cont_depth = -1, resv_child_depth = -1;
-	int cur_resv_nomap = 0, cur_resv_reg = 0;
+	int cur_resv_nomap = 0, cur_resv_reg = 0, cur_resv_ramoops = 0;
+	unsigned long ramoops_addr = 0;
 	unsigned long cur_resv_addr = 0, cur_resv_size = 0;
 	int gcc_cand_depth = -1;
 	unsigned long cur_reg0 = 0, cur_reg1 = 0;
 	int cur_reg_seen = 0;
 	unsigned long gcc_base = 0, gcc_size = 0;
+	unsigned long ramoops_size = 0;
+	unsigned long node_ac[16], node_sc[16];
+	int node_ac_init = 0;
 
+	node_ac[0] = addr_cells;
+	node_sc[0] = size_cells;
+	node_ac_init = 1;
 	uart_puts("\r\nshim: Pixel 2XL boot shim\r\n");
 	phex("shim: dtb_pa=0x", dtb_pa);
 	uart_puts("\r\n");
@@ -260,6 +267,10 @@ void shim_main(unsigned long dtb_pa)
 			if (pos > struct_end_rel)
 				die("FDT node name overruns block");
 			depth++;
+			if (depth >= 1 && depth < 16) {
+				node_ac[depth] = node_ac[depth - 1];
+				node_sc[depth] = node_sc[depth - 1];
+			}
 			if (depth == 1 && str_eq(name, "chosen")) {
 				in_chosen = 1;
 				chosen_depth = depth;
@@ -278,6 +289,9 @@ void shim_main(unsigned long dtb_pa)
 				resv_child_depth = depth;
 				cur_resv_nomap = 0;
 				cur_resv_reg = 0;
+				cur_resv_ramoops = bytes_contain(name,
+				    bounded_len(name, dtb + struct_end_rel),
+				    "ramoops");
 			}
 			/* per-node GCC candidate reset */
 			cur_reg_seen = 0;
@@ -293,6 +307,11 @@ void shim_main(unsigned long dtb_pa)
 			if (memory_depth == depth)
 				memory_depth = -1;
 			if (resv_child_depth == depth) {
+				if (cur_resv_ramoops && cur_resv_reg &&
+				    ramoops_addr == 0) {
+					ramoops_addr = cur_resv_addr;
+					ramoops_size = cur_resv_size;
+				}
 				if (cur_resv_nomap && cur_resv_reg &&
 				    resv_count < 32) {
 					resv_addr[resv_count] = cur_resv_addr;
@@ -352,22 +371,30 @@ void shim_main(unsigned long dtb_pa)
 				}
 			}
 			/* C.11 placement/GCC inputs (all bounds-checked). */
-			if (depth == 0 && str_eq(pname, "#address-cells") &&
-			    len >= 4) {
+			if (str_eq(pname, "#address-cells") && len >= 4 &&
+			    depth >= 0 && depth < 16) {
 				unsigned long v = rd32be(val);
-				if (v >= 1 && v <= 2)
-					addr_cells = v;
-			} else if (depth == 0 &&
-			    str_eq(pname, "#size-cells") && len >= 4) {
+				if (v >= 1 && v <= 2) {
+					node_ac[depth] = v;
+					if (depth == 0)
+						addr_cells = v;
+				}
+			} else if (str_eq(pname, "#size-cells") && len >= 4 &&
+			    depth >= 0 && depth < 16) {
 				unsigned long v = rd32be(val);
-				if (v >= 1 && v <= 2)
-					size_cells = v;
+				if (v >= 1 && v <= 2) {
+					node_sc[depth] = v;
+					if (depth == 0)
+						size_cells = v;
+				}
 			}
 			if (str_eq(pname, "reg")) {
-				unsigned long stride = (addr_cells + size_cells) * 4;
+				unsigned long ac = node_ac_init ? node_ac[depth] : addr_cells;
+				unsigned long sc_ = node_ac_init ? node_sc[depth] : size_cells;
+				unsigned long stride = (ac + sc_) * 4;
 				if (stride != 0 && len >= stride) {
-					unsigned long a = cells_be(val, addr_cells * 4);
-					unsigned long sz = cells_be(val + addr_cells * 4, size_cells * 4);
+					unsigned long a = cells_be(val, ac * 4);
+					unsigned long sz = cells_be(val + ac * 4, sc_ * 4);
 					cur_reg0 = a;
 					cur_reg1 = sz;
 					cur_reg_seen = 1;
@@ -375,8 +402,8 @@ void shim_main(unsigned long dtb_pa)
 					    mem_count < 8) {
 						unsigned long off;
 						for (off = 0; off + stride <= len && mem_count < 8; off += stride) {
-							mem_addr[mem_count] = cells_be(val + off, addr_cells * 4);
-							mem_size[mem_count] = cells_be(val + off + addr_cells * 4, size_cells * 4);
+							mem_addr[mem_count] = cells_be(val + off, ac * 4);
+							mem_size[mem_count] = cells_be(val + off + ac * 4, sc_ * 4);
 							mem_count++;
 						}
 					}
@@ -776,15 +803,36 @@ walker_done:
 			 * apps enable 0x29004 BIT0, vote 0x52004 BIT15,
 			 * RCG CMD 0x2900c ROOT_EN BIT1 (research/c10-*).
 			 */
-			if (gcc_base != 0 && gcc_size > 0x29010ul) {
-				volatile unsigned long *p;
-				p = (volatile unsigned long *)(gcc_base + 0x29004ul);
-				*p |= 1ul;
-				p = (volatile unsigned long *)(gcc_base + 0x52004ul);
-				*p |= (1ul << 15);
-				p = (volatile unsigned long *)(gcc_base + 0x2900cul);
-				*p |= (1ul << 1);
+			if (gcc_base != 0 && gcc_size >= 0x52008ul) {
+				/* 32-bit MMIO only: offsets are 4-mod-8, a
+				 * 64-bit RMW would fault (G7 finding). */
+				volatile unsigned int *p;
+				p = (volatile unsigned int *)(gcc_base + 0x29004ul);
+				*p |= 1U;
+				p = (volatile unsigned int *)(gcc_base + 0x52004ul);
+				*p |= (1U << 15);
+				p = (volatile unsigned int *)(gcc_base + 0x2900cul);
+				*p |= (1U << 1);
 				uart_puts("shim: GCC BLSP2 UART clocks poked\r\n");
+			}
+			/*
+			 * C.12 diagnostics: record boot-stage data into the
+			 * ramoops carveout when the DTB provides one (taimen
+			 * does; QEMU virt does not -> skipped).  Survives
+			 * warm reset only; never written outside the
+			 * validated reserved range.
+			 */
+			if (ramoops_addr != 0 && ramoops_size >= 40 &&
+			    (ramoops_addr & 7ul) == 0 &&
+			    (mem_count == 0 || ({ int wmin = 0, ri; for (ri = 0; ri < mem_count; ri++) if (ramoops_addr >= mem_addr[ri] && ramoops_addr + 40 <= mem_addr[ri] + mem_size[ri]) wmin = 1; wmin; }))) {
+				volatile unsigned long *dp =
+				    (volatile unsigned long *)ramoops_addr;
+				dp[0] = 0x5441494dUL;	/* "TAIM" */
+				dp[1] = block_base;
+				dp[2] = esym;
+				dp[3] = kernel_dtb_pa;
+				dp[4] = load_dst(entry, block_base);
+				uart_puts("shim: diag record -> ramoops\r\n");
 			}
 			uart_puts("shim: jumping to kernel\r\n");
 

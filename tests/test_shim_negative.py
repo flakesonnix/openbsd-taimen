@@ -475,7 +475,7 @@ class TestShimStaticGuards(unittest.TestCase):
         # and no dest-vs-reserved/shim/RAM-top call exists; if one is
         # added this pin fails so the audit is refreshed.
         calls = len(re.findall(r"ranges_overlap\(", self.src))
-        self.assertEqual(calls, 6,
+        self.assertEqual(calls, 7,
                          f"ranges_overlap sites changed: {calls}")
 
     def test_entry_esym_and_block_asserts(self):
@@ -489,7 +489,7 @@ class TestShimStaticGuards(unittest.TestCase):
             (r"ELF e_entry outside all PT_LOADs", "entry-outside die"),
             (r"entry\s*==\s*0", "null entry"),
             (r"align_up\(\s*esym_max,\s*8\s*\)", "esym 8-align"),
-            (r"block_base\s*=\s*align_up\(\s*hi_end\s*\+\s*0x100000ul,"
+            (r"blk\s*=\s*align_up\(\s*hi_end\s*\+\s*0x100000ul,"
              r"\s*0x200000ul\)", "VA block placement"),
             (r"\(entry\s*>>\s*48\)\s*!=\s*0", "VA tag test"),
         ]:
@@ -517,11 +517,10 @@ class TestShimStaticGuards(unittest.TestCase):
         self.assertIn("kernel_dtb_pa", self.src)
         self.assertRegex(self.src, r'"mov x2, %2[^"]*"', )
         self.assertRegex(self.src, r'"r"\(kernel_dtb_pa\)')
-        # Shim parses only /chosen: no /memory or /reserved-memory
-        # node-name comparisons anywhere in the source.
-        self.assertIsNone(re.search(r'str_eq\([^)]*"memory"\)', self.src))
-        self.assertNotIn("reserved-memory", self.src)
-        self.assertNotIn("reserved_memory", self.src)
+        # C.11: shim now parses /memory + /reserved-memory for
+        # placement (bounded arrays, candidate search).
+        self.assertIsNotNone(re.search(r'str_eq\([^)]*"memory"\)', self.src))
+        self.assertIn("reserved-memory", self.src)
         # No dtb_pa alignment assert despite the L158-159 comment
         # (bare `dtb_pa &&` logic ops excluded by the [~7] anchor).
         self.assertIsNone(re.search(r"dtb_pa\s*&\s*[~7]", self.src))
