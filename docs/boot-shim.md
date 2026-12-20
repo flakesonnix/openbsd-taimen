@@ -193,6 +193,31 @@ pointer, `stdout_node` (int OF handle) is set as side effect; driver
 now uses the return only as success flag. Patch regenerated and
 VM-rebuilt (this C.7 binary includes the fix).
 
+## Phase C.8 — TAIMEN RAMDISK boot (verified: EL1 + EL2 + interactive)
+
+Own kernel + own ramdisk system through the shim to the installer:
+
+- `kernel/TAIMENRD` (TAIMEN + `config bsd root on rd0a swap on rd0b`;
+  an earlier `dump on rd0b` clause broke root mounting → prompt, removed)
+  builds in the OpenBSD VM; `rdsetroot` embeds the stock-derived
+  `mr.fs` (12,582,912 B, extracted from stock `bsd.rd`, FFS-verified)
+  in place. Artifact: 15,854,272 B, SHA256
+  `d7e82520d8a7f4c455e80d88cffad185a06ee0edbc5c1787d0569e745fcdc072`
+  (predecessor `01bd514d…` kept as `bsd.rd.taimen.old-01bd514d`).
+- EL1 QEMU boot → `OpenBSD 8.0 (TAIMENRD) #0`, `root on rd0a`,
+  installer prompt (`tests/fixtures/taimenrd-qemu-boot.log`);
+  EL2 likewise (`taimenrd-qemu-el2.log`); interactive expect session
+  reaches shell + `halt -p` powerdown (`taimenrd-expect.log`).
+- Helpers: `tools/extract_mrfs.py`, `tools/check_kernel_elf.py`
+  (`--require-rd` PASS 8/8), `tools/make_virt_fixture.py`,
+  `tools/check_taimen_fdt.py`, `tests/run_taimenrd_boot.sh`,
+  `tests/taimenrd_expect.py`, `tests/el2_taimenrd_run.sh`,
+  `tests/build_bootimg_e2e.sh`. Host tests now 33.
+- Still open (hardware-gated): ABL probe, UARTDM on real hardware
+  (attach-tested only against fake nodes — see
+  `research/uartdm-attach-test.md`: stdout-pointing UARTDM on wrong
+  window hangs in unbounded cnputc spin), GCC clocks/TLMM (C.9).
+
 ## Phase C.3 implementation status (15-agent parallel build, verified)
 
 Host prototype built with `aarch64-none-elf-` GCC (nixpkgs

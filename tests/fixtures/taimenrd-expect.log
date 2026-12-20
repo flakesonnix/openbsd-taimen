@@ -1,0 +1,163 @@
+
+shim: Pixel 2XL boot shim
+shim: dtb_pa=0x0000000044000000
+shim: FDT totalsize=0x0000000000001efe version=0000000000000011
+shim: initrd_start=0x0000000048000000 initrd_end=0x0000000048f1f000
+shim: bootargs: console=ttyMSM0,115200,n8 androidboot.dtbo_idx=12
+shim: bootargs overwritten in place
+shim: VA-tagged ELF block_base=0x0000000049200000
+shim: PT_LOAD paddr=0xffffff8000200000 dst=0x0000000049400000 filesz=0x00000000002001a8 memsz=0x00000000002001a8
+shim: PT_LOAD paddr=0xffffff8000600000 dst=0x0000000049800000 filesz=0x0000000000065400 memsz=0x0000000000065400
+shim: PT_LOAD paddr=0xffffff8000800000 dst=0x0000000049a00000 filesz=0x0000000000c11298 memsz=0x0000000000caf778
+shim: entry=0xffffff8000200000 esym=0x000000004a6af778
+shim: state EL=0x0000000000000001 SCTLR_EL1=0x0000000000c50838 DAIF=0x00000000000003c0
+shim: jumping to kernel
+Copyright (c) 1982, 1986, 1989, 1991, 1993
+	The Regents of the University of California.  All rights reserved.
+Copyright (c) 1995-2026 OpenBSD. All rights reserved.  https://www.OpenBSD.org
+
+OpenBSD 8.0 (TAIMENRD) #0: Sun Dec 20 03:26:15 CET 2026
+    root@taimen-vm.my.domain:/usr/obj/build/sys/arch/arm64/compile/TAIMENRD
+real mem  = 536870912 (512MB)
+avail mem = 483041280 (460MB)
+random: boothowto does not indicate good seed
+mainbus0 at root: linux,dummy-virt
+psci0 at mainbus0: PSCI 1.1
+cpu0 at mainbus0 mpidr 0: ARM Cortex-A57 r1p0
+cpu0: 48KB 64b/line 3-way L1 PIPT I-cache, 32KB 64b/line 4-way L1 D-cache
+cpu0: 2048KB 64b/line 16-way L2 cache
+cpu0: CRC32,SHA2,SHA1,AES+PMULL,ASID16
+ampintc0 at mainbus0 nirq 288, ncpu 1: "intc"
+ampintcmsi0 at ampintc0: nspi 64
+simplebus0 at mainbus0: "platform-bus"
+"fw-cfg" at mainbus0 not configured
+virtio0 at mainbus0: Virtio Unknown (0) Device
+virtio1 at mainbus0: Virtio Unknown (0) Device
+virtio2 at mainbus0: Virtio Unknown (0) Device
+virtio3 at mainbus0: Virtio Unknown (0) Device
+virtio4 at mainbus0: Virtio Unknown (0) Device
+virtio5 at mainbus0: Virtio Unknown (0) Device
+virtio6 at mainbus0: Virtio Unknown (0) Device
+virtio7 at mainbus0: Virtio Unknown (0) Device
+virtio8 at mainbus0: Virtio Unknown (0) Device
+virtio9 at mainbus0: Virtio Unknown (0) Device
+virtio10 at mainbus0: Virtio Unknown (0) Device
+virtio11 at mainbus0: Virtio Unknown (0) Device
+virtio12 at mainbus0: Virtio Unknown (0) Device
+virtio13 at mainbus0: Virtio Unknown (0) Device
+virtio14 at mainbus0: Virtio Unknown (0) Device
+virtio15 at mainbus0: Virtio Unknown (0) Device
+virtio16 at mainbus0: Virtio Unknown (0) Device
+virtio17 at mainbus0: Virtio Unknown (0) Device
+virtio18 at mainbus0: Virtio Unknown (0) Device
+virtio19 at mainbus0: Virtio Unknown (0) Device
+virtio20 at mainbus0: Virtio Unknown (0) Device
+virtio21 at mainbus0: Virtio Unknown (0) Device
+virtio22 at mainbus0: Virtio Unknown (0) Device
+virtio23 at mainbus0: Virtio Unknown (0) Device
+virtio24 at mainbus0: Virtio Unknown (0) Device
+virtio25 at mainbus0: Virtio Unknown (0) Device
+virtio26 at mainbus0: Virtio Unknown (0) Device
+virtio27 at mainbus0: Virtio Unknown (0) Device
+virtio28 at mainbus0: Virtio Unknown (0) Device
+virtio29 at mainbus0: Virtio Unknown (0) Device
+virtio30 at mainbus0: Virtio Unknown (0) Device
+virtio31 at mainbus0: Virtio Unknown (0) Device
+"gpio-keys" at mainbus0 not configured
+"pl061" at mainbus0 not configured
+pciecam0 at mainbus0
+pci0 at pciecam0
+"Red Hat Host" rev 0x00 at pci0 dev 0 function 0 not configured
+virtio32 at pci0 dev 1 function 0 "Qumranet Virtio Network" rev 0x00
+vio0 at virtio32: 1 queue, address 52:54:00:12:34:56
+virtio32: msix per-VQ
+plrtc0 at mainbus0
+pluart0 at mainbus0: rev 1, 16 byte fifo
+pluart0: console
+"pmu" at mainbus0 not configured
+"flash" at mainbus0 not configured
+agtimer0 at mainbus0: 62500 kHz
+"apb-pclk" at mainbus0 not configured
+softraid0 at root
+scsibus0 at softraid0: 256 targets
+root on rd0a swap on rd0b dump on rd0b
+WARNING: CHECK AND RESET THE DATE!
+erase ^?, werase ^W, kill ^U, intr ^C, status ^T
+
+Welcome to the OpenBSD/arm64 8.0 installation program.
+(I)nstall, (U)pgrade, (A)utoinstall or (S)hell? S
+# uname -a
+sh: uname: not found
+# dmesg
+OpenBSD 8.0 (TAIMENRD) #0: Sun Dec 20 03:26:15 CET 2026
+    root@taimen-vm.my.domain:/usr/obj/build/sys/arch/arm64/compile/TAIMENRD
+real mem  = 536870912 (512MB)
+avail mem = 483041280 (460MB)
+random: boothowto does not indicate good seed
+mainbus0 at root: linux,dummy-virt
+psci0 at mainbus0: PSCI 1.1
+cpu0 at mainbus0 mpidr 0: ARM Cortex-A57 r1p0
+cpu0: 48KB 64b/line 3-way L1 PIPT I-cache, 32KB 64b/line 4-way L1 D-cache
+cpu0: 2048KB 64b/line 16-way L2 cache
+cpu0: CRC32,SHA2,SHA1,AES+PMULL,ASID16
+ampintc0 at mainbus0 nirq 288, ncpu 1: "intc"
+ampintcmsi0 at ampintc0: nspi 64
+simplebus0 at mainbus0: "platform-bus"
+"fw-cfg" at mainbus0 not configured
+virtio0 at mainbus0: Virtio Unknown (0) Device
+virtio1 at mainbus0: Virtio Unknown (0) Device
+virtio2 at mainbus0: Virtio Unknown (0) Device
+virtio3 at mainbus0: Virtio Unknown (0) Device
+virtio4 at mainbus0: Virtio Unknown (0) Device
+virtio5 at mainbus0: Virtio Unknown (0) Device
+virtio6 at mainbus0: Virtio Unknown (0) Device
+virtio7 at mainbus0: Virtio Unknown (0) Device
+virtio8 at mainbus0: Virtio Unknown (0) Device
+virtio9 at mainbus0: Virtio Unknown (0) Device
+virtio10 at mainbus0: Virtio Unknown (0) Device
+virtio11 at mainbus0: Virtio Unknown (0) Device
+virtio12 at mainbus0: Virtio Unknown (0) Device
+virtio13 at mainbus0: Virtio Unknown (0) Device
+virtio14 at mainbus0: Virtio Unknown (0) Device
+virtio15 at mainbus0: Virtio Unknown (0) Device
+virtio16 at mainbus0: Virtio Unknown (0) Device
+virtio17 at mainbus0: Virtio Unknown (0) Device
+virtio18 at mainbus0: Virtio Unknown (0) Device
+virtio19 at mainbus0: Virtio Unknown (0) Device
+virtio20 at mainbus0: Virtio Unknown (0) Device
+virtio21 at mainbus0: Virtio Unknown (0) Device
+virtio22 at mainbus0: Virtio Unknown (0) Device
+virtio23 at mainbus0: Virtio Unknown (0) Device
+virtio24 at mainbus0: Virtio Unknown (0) Device
+virtio25 at mainbus0: Virtio Unknown (0) Device
+virtio26 at mainbus0: Virtio Unknown (0) Device
+virtio27 at mainbus0: Virtio Unknown (0) Device
+virtio28 at mainbus0: Virtio Unknown (0) Device
+virtio29 at mainbus0: Virtio Unknown (0) Device
+virtio30 at mainbus0: Virtio Unknown (0) Device
+virtio31 at mainbus0: Virtio Unknown (0) Device
+"gpio-keys" at mainbus0 not configured
+"pl061" at mainbus0 not configured
+pciecam0 at mainbus0
+pci0 at pciecam0
+"Red Hat Host" rev 0x00 at pci0 dev 0 function 0 not configured
+virtio32 at pci0 dev 1 function 0 "Qumranet Virtio Network" rev 0x00
+vio0 at virtio32: 1 queue, address 52:54:00:12:34:56
+virtio32: msix per-VQ
+plrtc0 at mainbus0
+pluart0 at mainbus0: rev 1, 16 byte fifo
+pluart0: console
+"pmu" at mainbus0 not configured
+"flash" at mainbus0 not configured
+agtimer0 at mainbus0: 62500 kHz
+"apb-pclk" at mainbus0 not configured
+softraid0 at root
+scsibus0 at softraid0: 256 targets
+root on rd0a swap on rd0b dump on rd0b
+WARNING: CHECK AND RESET THE DATE!
+# halt -p
+halt: halted (with powerdown) by root
+syncing disks... done
+
+Attempting to power down...
+

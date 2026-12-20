@@ -1,0 +1,49 @@
+{
+  "_note": "TAIMENRD shim boot: QEMU virt harness memory map (single layout for tools/memcheck.py). Validate: python3 tools/memcheck.py tests/fixtures/taimenrd-layout.json (exit 0, no OVERLAP lines). memcheck (tools/memcheck.py:47-106) takes one flat regions list and flags ANY intersecting pair, so the 64 MiB kernel block (0x49400000 + 0x4000000) is encoded as three adjacent partition regions -- kernel-block-head / kernel-span / kernel-block-tail -- whose sizes sum to 0x4000000; kernel-span is the kernel image entry sub-span INSIDE that block. Full block coordinates are preserved in _kernel_block below; _note/_kernel_block keys are ignored by memcheck (it reads only name/start/size).",
+  "_kernel_block": {
+    "name": "kernel-block",
+    "start": "0x49400000",
+    "size": "0x4000000",
+    "end": "0x4d400000",
+    "_note": "64 MiB block per OpenBSD locore0/initarm contract (2 MiB-aligned block_base, entry at block_base+0x200000; docs/boot-shim.md Phase C.4, block_base=0x49400000 in QEMU logs). Partitioned in regions[] so the flat overlap checker does not false-positive on the contained kernel-span."
+  },
+  "_abl_note": "Real ABL/taimen device map is DIFFERENT and still probe-gated -- do not reuse these QEMU addresses on device (docs/boot-shim.md:52-57): DRAM base presumably 0x80000000, stock boot.img base-relative addrs kernel=0x8000 ramdisk=0x1000000 tags=0x100 (BoardConfig base 0, docs/boot-shim.md:28); ABL absolute kernel/DTB/ramdisk load PAs unverified.",
+  "regions": [
+    {
+      "name": "shim",
+      "start": "0x40000000",
+      "size": "0x20000",
+      "_note": "Shim linked at QEMU virt RAM base (boot/shim.ld SHIM_BASE=0x40000000); 128 KiB reservation, ends 0x40020000."
+    },
+    {
+      "name": "dtb",
+      "start": "0x44000000",
+      "size": "0x8000",
+      "_note": "QEMU-virt DTB fixture (x0 under TEST_HARNESS, boot/entry.S); 32 KiB reservation, ends 0x44008000. Carries /chosen linux,initrd-start/end."
+    },
+    {
+      "name": "ramdisk-source",
+      "start": "0x48000000",
+      "size": "0x13a0000",
+      "_note": "PLACEHOLDER payload size: 0x13a0000 = 20578304 B (~20.6 MB / 19.6 MiB), approx. only -- replace with the actual bsd.rd/TAIMEN payload size when known. Ends 0x493a0000, 0x60000 below kernel block base; the shim derives block_base dynamically from the real initrd end (boot/shim_main.c:352 align_up(hi_end+0x100000, 0x200000)), so all block addresses must be recomputed for a different payload."
+    },
+    {
+      "name": "kernel-block-head",
+      "start": "0x49400000",
+      "size": "0x200000",
+      "_note": "Kernel block [0x49400000,0x49600000) before the entry point: block_base .. block_base+0x200000 (entry/kernel-span start). Partition 1 of 3 of _kernel_block."
+    },
+    {
+      "name": "kernel-span",
+      "start": "0x49600000",
+      "size": "0x16c0000",
+      "_note": "Sub-region of kernel-block: kernel image entry span, entry at 0x49600000 (= block_base+0x200000). Size 0x16c0000 approx. from the TAIMEN span observed in QEMU (docs/boot-shim.md C.4/C.7; first PT_LOAD dst=0x49600000, tests/fixtures/taimen-qemu-boot.log) -- approximate reservation, recompute from the ELF PT_LOADs/esym for an exact payload. Ends 0x4acc0000."
+    },
+    {
+      "name": "kernel-block-tail",
+      "start": "0x4acc0000",
+      "size": "0x2740000",
+      "_note": "Kernel block remainder after kernel-span, up to block end 0x4d400000 (= 0x49400000+0x4000000). Partition 3 of 3; head+span+tail sizes (0x200000+0x16c0000+0x2740000) sum to the full 0x4000000 block."
+    }
+  ]
+}

@@ -43,8 +43,13 @@ owner consent (unlock wipes userdata). See README safety rules + `docs/debugging
 - ✅ Phase C.7 first TAIMEN boot: own `bsd` (SHA256 `8975d828…`) through
   shim in QEMU virt → autoconf → `root device:` prompt, qcuartdm cleanly
   skipped on virt DTB (`tests/fixtures/taimen-qemu-boot.log`). Cast audit
-  `research/fdt-cons-audit.md`. Next (C.8): GCC clocks/TLMM for UARTDM,
-  then hardware probes after explicit unlock decision.
+  `research/fdt-cons-audit.md`.
+- ✅ Phase C.8 TAIMEN RAMDISK: `kernel/TAIMENRD` + `rdsetroot`-embedded
+  `mr.fs` → shim → installer prompt at EL1 and EL2, interactive expect
+  session PASS (logs in `tests/fixtures/taimenrd-*`). Artifact SHA256
+  `d7e82520…`. Next (C.9): GCC clocks (UARTDM clock), TLMM, UARTDM tty
+  wedge; hardware probes remain gated on explicit unlock decision.
+  See `docs/boot-shim.md` C.8 + `docs/getting-started.md`.
 - ✅ Phase C.5 taimen platform integration: EL2 entry PASS (x29 shim bug
   found+fixed), Image-header shim + compressing bootimg builder, real
   taimen DTB/DTBO analysis (`research/taimen-dtb.md`), 8.0 ABI audit

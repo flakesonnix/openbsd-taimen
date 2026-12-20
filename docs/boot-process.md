@@ -65,8 +65,10 @@ via post-unlock dummy payload; shim clones the v0 header.
 - Unlocked: verification errors non-fatal (orange). Locked: fatal (red).
 - Either keep stock `vbmeta`, or flash `--flags 2` vbmeta to the same slot.
 - **Never relock with custom images.** Keep a known-good stock slot as fallback.
-- Kernel work stays ramdisk-only until UFS works (40 MiB fits gzipped `bsd.rd`
-  **[VERIFY]**); `fastboot boot` is the iteration loop.
+- Kernel work stays ramdisk-only until UFS works (raw stock `bsd.rd`
+  18.93 MiB fits the 40 MiB boot partition with ~19 MiB slack — verified
+  Phase C.4/C.8; shim loads the raw ELF, no gunzip in the shim);
+  `fastboot boot` is the iteration loop.
 
 ## Debug channels (no device opening)
 
