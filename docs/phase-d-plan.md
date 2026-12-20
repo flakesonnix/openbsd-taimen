@@ -43,19 +43,30 @@ minimal getvar surface. Android returned normally
 (`boot_completed=1`, still locked). Details in
 `device/hardware-report.md` D.2 section. No writes of any kind.
 
-## D.3 ABL probe P1 (needs unlock — D.4 gate)
+## D.3 ABL probes P1/P2/P0 (execution requires unlocked bootloader)
+
+**Correcting the ordering assumption:** `fastboot boot <custom.img>`
+is *not* read-only and cannot run on this locked+green device — ABL
+verified-boot will reject unsigned images while locked. Probe
+execution therefore **requires D.4 unlock first** (userdata wipe).
+The boot itself is temporary (RAM only, no partition writes), but
+the unlock precondition is destructive. Order is thus:
+D.0 backup → D.4 unlock decision → D.3 probes.
 
 Probes prebuilt on mireo `~/taimen-c3/probes/` (P0 raw / P1 gzip /
 P2 lz4, manifest with SHA-256s). Execution order P1 → P2 → P0
 (optional P3 negative): `fastboot boot probe_p1_gzip.img` only —
 never flash. Abort criteria and expected markers:
 `docs/hardware-test-plan.md`. Success = printed tag + register dump
-on cereal cable / ramoops. Each run is a fresh explicit consent.
+on cereal cable / ramoops. Preconditions at probe time: unlocked
+bootloader (D.4), cereal debug cable connected for UARTDM output,
+stock slot untouched as fallback. Each run is a fresh explicit consent.
 
-## D.4 Unlock decision (separate, currently NO-GO)
+## D.4 Unlock decision (separate, currently NO-GO) — prerequisite for D.3
 
-Requires: D.0 complete (50/50 verified) + D.1 resolved (done) +
-D.2 recorded + recovery path rehearsed on paper
+Requires: D.0 complete (50/50 verified — currently **0/50**, host
+verification PASS for factory archive only) + D.1 resolved (done) +
+D.2 recorded (done) + recovery path rehearsed on paper
 (`docs/recovery-procedure.md`). Unlock itself:
 `fastboot flashing unlock` → on-device confirm → **mandatory
 userdata wipe**. Standard unlock only — never `unlock_critical`,
