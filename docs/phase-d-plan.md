@@ -39,13 +39,13 @@ PASS). It contains no personal data and is not a substitute for
 the 50-item backup. Both are required: personal backup (D.0) to
 survive the wipe, factory image to restore stock afterwards.
 
-**Cereal cable must be ready before unlock (D.4), not after.**
-Preconditions at unlock/probe time: USB-C Android Debug Cable
-(Easton DIY + FTDI, or usb-cereal build — specs, wiring
-TX→SBU1/A8 RX→SBU2/B8, voltage caution 1.8 V vs 3.3 V:
-`research/usb-c-serial.md`) built/verified with a bench loopback
-or known-good UART device *before* D.4, so the first probe (D.3)
-has its debug channel from the first attempt. No cable, no probe.
+**SUPERSEDED by Phase C.12 (serial-free):** the first hardware boot
+must rely only on a normal USB-C data cable (USB CDC ACM gadget +
+later USB networking). No Cereal cable, UART adapter, or SBU1/SBU2
+connection is a prerequisite for D.3/D.4 anymore. Cereal/UARTDM
+remain documented as an *optional* fallback (`research/usb-c-serial.md`,
+`kernel/qcuartdm.c`) but must not gate the hardware path. See
+`docs/serial-free-bringup.md`.
 
 ## D.2 Fastboot read-only investigation — DONE (2026-12-20, authorized)
 
