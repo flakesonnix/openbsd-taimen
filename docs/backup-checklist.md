@@ -63,23 +63,23 @@ phone may have changed since:
 
 ## 1. Photos and videos
 
-- [ ] Copied the camera folders (`DCIM/Camera`, `Pictures` incl.
+- [x] Copied the camera folders (`DCIM/Camera`, `Pictures` incl.
   screenshots, `Movies`/Videos) to a computer via USB file transfer,
   **or** confirmed cloud photo sync is on and current. Verify: opened
   the copy destination and saw the folders there, not just on the phone.
 - [ ] A second copy exists somewhere independent (external disk or
   second machine/cloud). Verify: both locations were listed/opened.
-- [ ] Spot-verified content: opened at least the newest and an old
+- [x] Spot-verified content: opened at least the newest and an old
   photo at full size, and played several videos ( incl. one recent,
   one old) with sound and correct length. Verify: files open and play
   on the computer, not only in the phone gallery.
-- [ ] Compared counts: number of photos/videos on the phone vs. in the
+- [x] Compared counts: number of photos/videos on the phone vs. in the
   copy are equal, or the difference is explained (e.g. cloud-only
   items). Verify: counted both sides (folder properties / file list).
 
 ## 2. Documents and downloads
 
-- [ ] Copied `Download/`, `Documents/`, and any other top-level folders
+- [x] Copied `Download/`, `Documents/`, and any other top-level folders
   that hold personal files, to the computer. Verify: opened the
   destination and listed its contents.
 - [ ] Checked app-specific document folders (e.g. PDFs saved by mail,
