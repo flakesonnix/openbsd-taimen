@@ -186,7 +186,8 @@ void shim_main(unsigned long dtb_pa)
 	int resv_count = 0;
 	int memory_depth = -1, resv_cont_depth = -1, resv_child_depth = -1;
 	int cur_resv_nomap = 0, cur_resv_reg = 0, cur_resv_ramoops = 0;
-	unsigned long ramoops_addr = 0;
+	int cur_resv_splash = 0;
+	unsigned long ramoops_addr = 0, splash_addr = 0, splash_size = 0;
 	unsigned long cur_resv_addr = 0, cur_resv_size = 0;
 	int gcc_cand_depth = -1;
 	unsigned long cur_reg0 = 0, cur_reg1 = 0;
@@ -292,6 +293,9 @@ void shim_main(unsigned long dtb_pa)
 				cur_resv_ramoops = bytes_contain(name,
 				    bounded_len(name, dtb + struct_end_rel),
 				    "ramoops");
+				cur_resv_splash = bytes_contain(name,
+				    bounded_len(name, dtb + struct_end_rel),
+				    "splash");
 			}
 			/* per-node GCC candidate reset */
 			cur_reg_seen = 0;
@@ -311,6 +315,11 @@ void shim_main(unsigned long dtb_pa)
 				    ramoops_addr == 0) {
 					ramoops_addr = cur_resv_addr;
 					ramoops_size = cur_resv_size;
+				}
+				if (cur_resv_splash && cur_resv_reg &&
+				    splash_addr == 0) {
+					splash_addr = cur_resv_addr;
+					splash_size = cur_resv_size;
 				}
 				if (cur_resv_nomap && cur_resv_reg &&
 				    resv_count < 32) {
@@ -833,6 +842,23 @@ walker_done:
 				dp[3] = kernel_dtb_pa;
 				dp[4] = load_dst(entry, block_base);
 				uart_puts("shim: diag record -> ramoops\r\n");
+			}
+			/*
+			 * C.13 FB0: independent visual heartbeat.  If the
+			 * DTB reserves a splash framebuffer, paint the
+			 * first-row origin pixels white (stride-independent
+			 * for x<64 at row 0 in any 24/32bpp layout).  No-op
+			 * on QEMU virt (no splash region).  Best-effort:
+			 * display may be powered off or UBWC-tiled, in
+			 * which case this simply has no visible effect.
+			 */
+			if (splash_addr != 0 && splash_size >= 256) {
+				volatile unsigned int *fb =
+				    (volatile unsigned int *)splash_addr;
+				unsigned long k;
+				for (k = 0; k < 64; k++)
+					fb[k] = 0x00ffffffU;
+				uart_puts("shim: FB0 splash dots written\r\n");
 			}
 			uart_puts("shim: jumping to kernel\r\n");
 
