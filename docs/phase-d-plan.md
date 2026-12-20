@@ -32,24 +32,16 @@ factory archive SHA-256 verified, docs present). Remaining is
 owner action: personal data/accounts/2FA migration + verify-by-open.
 Gate: D.3/D.4 must not proceed on an unticked backup.
 
-## D.2 Fastboot read-only investigation (needs reboot consent)
+## D.2 Fastboot read-only investigation — DONE (2026-12-20, authorized)
 
-Precondition: explicit owner go for `adb reboot bootloader`
-(state change: reboot only, no write). Then read-only only:
-
-```sh
-fastboot devices
-fastboot getvar product            # expect: taimen
-fastboot getvar unlocked           # expect: no (locked)
-fastboot getvar current-slot       # expect: b (per hardware-report)
-fastboot getvar version-bootloader # expect: TMZ30m
-fastboot getvar secure             # record as-is
-fastboot getvar all                # optional full dump, redacted serial
-```
-
-Record outputs (redact serial) in `device/hardware-report.md`.
-Never `unlock`/`flash`/`erase`/`set_active`/`oem` in D.2.
-Exit: `fastboot reboot` back to Android (also needs consent at the time).
+Executed exactly: `adb reboot bootloader`, `fastboot devices`,
+`getvar product|unlocked|current-slot|version-bootloader|secure|
+get_unlock_ability`, then `fastboot reboot` (no `getvar all`).
+Result: only `product=taimen` answered; all others
+`unknown command`/`Variable Not found` — ABL TMZ30m exposes a
+minimal getvar surface. Android returned normally
+(`boot_completed=1`, still locked). Details in
+`device/hardware-report.md` D.2 section. No writes of any kind.
 
 ## D.3 ABL probe P1 (needs unlock — D.4 gate)
 

@@ -87,11 +87,27 @@ Locked + green means: no custom boot possible yet. Shim experiments
 separate explicit owner decision, not taken here. Active slot `_b` recorded;
 any future flash/boot work must keep slot images consistent.
 
-## Phase D (fastboot) — NOT yet collected
+## Phase D.2 (fastboot, 2026-12-20, owner-authorized read-only)
 
-Requires explicit consent to `adb reboot bootloader` first; not given/asked
-in this phase. Planned read-only vars: `product`, `unlocked`,
-`current-slot`, `version-bootloader`, `secure` (see `docs/debugging.md`).
+`adb reboot bootloader` → read-only `getvar` set only (no `getvar all`,
+no unlock/flash/erase/variable writes) → `fastboot reboot` to Android
+(`sys.boot_completed=1` verified after return):
+
+| Variable | Result |
+|---|---|
+| `product` | `taimen` |
+| `unlocked` | FAILED `unknown command` |
+| `current-slot` | FAILED `GetVar Variable Not found` |
+| `version-bootloader` | FAILED `GetVar Variable Not found` |
+| `secure` | FAILED `GetVar Variable Not found` |
+| `get_unlock_ability` | FAILED `GetVar Variable Not found` |
+
+Finding: this ABL (TMZ30m) fastboot exposes a minimal getvar surface
+— only `product` of the standard set answered. Unlock/slot state
+therefore rests on the Android-side props above (`flash.locked=1`,
+slot `_b`, `verifiedbootstate=green`), re-confirmed after return
+(`flash.locked=1` again). No device state was changed beyond the
+two authorized reboots.
 
 ## Phase D.1 addendum (2026-12-20, read-only ADB)
 
