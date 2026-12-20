@@ -315,9 +315,17 @@ signature with any §6 pre-unlock box unticked is not a valid GO.
 Sacrificial-device declaration (only if relied on for Gate 7;
 otherwise write "n/a — backup checklist completed"):
 
-> This device is sacrificial: there is no personal data on it that
-> must be preserved. I accept total loss of its current userdata
-> at unlock.
+> Partial-sacrifice declaration (relied on for the Gate 7 remainder):
+> the backed-up scope (backup checklist 4/50: photos/videos,
+> documents/downloads, contacts `.vcf` — phone Music intentionally
+> excluded) is preserved on the P53. Everything else on the device
+> is consciously waived and will be irretrievably lost at unlock:
+> messages (SMS/RCS/messenger), WhatsApp and other app data and
+> sessions, accounts' on-device state, 2FA recovery codes not
+> migrated, authenticator data not migrated, eSIM/carrier state,
+> saved Wi-Fi passwords, app-internal documents, and the phone
+> Music folder. I accept total loss of all userdata beyond the
+> backed-up scope.
 >
 > Declaration applies: ☐ yes ☐ no
 
