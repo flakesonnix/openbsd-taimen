@@ -273,13 +273,18 @@ is landed first:
       enumeration and the FB0/ramoops fallbacks are HW-unproven:
       the first boot may produce no USB device at all (§2). The
       owner accepts this blind-first-boot risk; cereal/UARTDM is
-      optional fallback only, not a prerequisite.
+      optional fallback only, not a prerequisite. Per-risk decision
+      form: [`docs/gate345-risk-audit.md`](gate345-risk-audit.md)
+      (unsigned).
 - [ ] **Gates 3/4 — Blind-first-boot risk accepted.** Owner accepts
       that ABL codec, load/DTB PAs, entry EL and cache state are
       unknown until the P1/P2/P0 probes measure them, and that the
       first `fastboot boot` attempts may simply produce no marker.
       (Status today: PENDING by construction — probe-only items;
-      the acceptance, not the measurement, is due before GO.)
+      the acceptance, not the measurement, is due before GO.
+      Per-risk decision form:
+      [`docs/gate345-risk-audit.md`](gate345-risk-audit.md)
+      (unsigned).)
 
 Host gates already DONE (no action; recorded so the packet is
 complete — see `docs/hardware-readiness.md` Gates 1–2):
