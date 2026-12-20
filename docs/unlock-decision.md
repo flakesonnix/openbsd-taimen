@@ -10,6 +10,20 @@
 > sequence in §8 (Phase D first, then probes, then shim boot — no
 > flashing). The unlock command itself still needs renewed explicit
 > owner consent at execution time (§7, last line).
+>
+> **D.5 refresh (2026-12-20):** C.9–C.12 landed (tag
+> `v0.2-c12-serialfree` at `36aa7fe`); LineageOS discrepancy resolved
+> as stock (D.1); serial-free USB (CDC ACM primary, FB0/ramoops
+> fallback) supersedes any cereal-cable requirement (cereal/UARTDM
+> optional fallback only). Backup checklist at **4/50**: owner-scope
+> files (photos/videos, documents/downloads, contacts `.vcf`) copied
+> and count-verified to P53 `/mnt/data/backup-pixel2xl-2026-12-20/`
+> (phone Music explicitly excluded by owner); messages, app data,
+> 2FA/authenticator, accounts, eSIM, Wi-Fi, second photo copy and
+> final-verify pass still open. Factory archive now durable on the
+> fastboot host (P53 `/mnt/data/taimen-factory/`, SHA-256 verified).
+> Recommendation remains **NO-GO** until the remainder is completed
+> or the owner signs the sacrificial declaration for it (§7).
 
 Device: Google Pixel 2 XL (`taimen`, MSM8998, slot `_b` at last report,
 bootloader `TMZ30m`, LOCKED, verified boot `green` — see
@@ -58,30 +72,24 @@ no serial output has been seen from a phone (`README.md`).
   window hangs in the unbounded `cnputc` spin; attach-only boots
   normally.
 
-**Phase C.9 — IN FLIGHT, uncommitted, NOT yet host-build-verified**
+**Phase C.9–C.12 — LANDED on the PR #1 branch (host-verified; HW unproven)**
 
-Present in the working tree only (no C.9 commit at `HEAD` = C.8):
-
-- GCC clock driver (`kernel/qc8998gcc.c`, patch
-  `patches/0002-qcgcc8998.patch`), TLMM driver
-  (`kernel/qc8998tlmm.c`, `patches/0003-qctlmm8998.patch`), and the
-  `qcuartdm` tty wedge (`kernel/qcuartdm.c`, modified;
-  `patches/0001-qcuartdm-driver.patch`, modified).
-- `qcgcc8998*`/`qctlmm8998*` config lines now present in
-  `kernel/TAIMEN` / `kernel/TAIMENRD` (working tree).
-- Review snapshot `research/c9-review.md`: PASS for v0 scope,
-  host syntax-compile rc=0, python tests 33 OK — but findings
-  H1–H5 open (taimen-DT clock-ID unreachability, patch
-  sequencing/staleness, tty TX unbounded spin at `spltty`, …).
-- Patch headers state **NOT tree-compiled** (no `config(8)` run, no
-  arm64 codegen/link, `git apply --check` only). No VM-built
-  TAIMEN/TAIMENRD artifact from C.9 is recorded in the repo yet.
-  Tasking claim "C.9 host-verified" is therefore **not** evidenced
-  beyond syntax-check + review; the lead VM build is still owed.
+- C.9 Qualcomm drivers (GCC/TLMM/UARTDM) landed, audited (C.10),
+  VM-built; C.11 clock-enable wiring; C.12 serial-free DWC3
+  peripheral + CDC ACM gadget (`patches/0006`), GCC USB clocks/resets
+  (`patches/0002`), QUSB2 PHY (`patches/0007`). Patches 0001–0007
+  apply sequentially on pristine OpenBSD 8.0; applied drivers are
+  byte-identical to `kernel/*.c` (`tools/verify_patches.sh` PASS).
+- Final QEMU EL1 TAIMENRD installer boot PASS (`bsd.rd.taimen`
+  SHA-256 `0b2690ae…`). QEMU cannot emulate a DWC3 peripheral —
+  real USB enumeration remains **UNPROVEN** (see §2 Gate 5).
+- Frozen reference: tag `v0.2-c12-serialfree` (`36aa7fe`) + shim FB0
+  splash heartbeat / ramoops record (HW-unvalidated fallbacks).
 
 Net: the host chain (shim → TAIMENRD installer, EL1+EL2, bootimg
-builder incl. all probe encodings) is proven. Everything that
-touches the real phone is still unprobed.
+builder incl. all probe encodings, serial-free gadget) is proven
+host-side. Everything that touches the real phone is still unprobed,
+and the first USB enumeration is an unproven hardware path.
 
 ## 2. Unresolved hardware unknowns
 
@@ -105,30 +113,33 @@ measure them — but the owner must sign knowing they are open:
   (`docs/boot-shim.md:52-57`). QEMU-measured shim state (MMU/D-cache
   off, DAIF masked, EL1/EL2 both proven host-side) says nothing about
   ABL's handoff.
-- **UART clock / pin state at handoff (Gate 5).** The `qcuartdm`
-  driver (and the shim's polled UARTDM path) assumes firmware left
-  the BLSP2 UART1 clock and pinmux running at 115200n8. Clock/pin
-  state at ABL handoff is **[UNKNOWN]** (`research/c9-hw-data.md`
-  §7.4). Taimen's runtime DT references GCC clocks by downstream
-  magic ID cells `>190`, which the C.9 GCC v0 driver cannot reach
-  (review H1) — so even after C.9 lands, clock enable via taimen DT
-  may no-op. If the clock is dead, the driver's unbounded TX/RX
-  spins turn it into a hang **indistinguishable from a codec/PA
-  failure** (expected failure shape: bootloader output, then
-  silence — not a panic).
-- **LineageOS-vs-stock discrepancy (Gate 8, BLOCKING).** Owner
-  reports LineageOS installed (2026-12-19); the device self-reports
-  stock `google/taimen:11/RP1A.201005.004.A1/6934943:user/release-keys`,
-  `flash.locked=1`, `verifiedbootstate=green`, stock 4.4.223 kernel —
-  none of which matches a LineageOS install. Possible explanations:
-  reverted to stock, other slot/device, or misremembered
-  (`device/hardware-report.md:7-14`). Backup scope, the correct
-  recovery factory image, and which slot/device is being unlocked
-  all depend on resolving this (§6, Gate 8 step).
-- **OEM-unlock availability (Gate 9).** Fastboot-side state has never
-  been collected (Phase D deferred). Whether this unit's OEM-unlock
-  toggle is present/switchable — Verizon units can never unlock —
-  is unproven until Phase D (§8 step 1).
+- **First-light diagnostics, serial-free (Gate 5).** Primary path
+  is the C.12 DWC3 CDC ACM gadget over a normal USB-C cable — QEMU
+  has no DWC3-peripheral model, so HS enumeration, GCC USB-clock
+  and QUSB2-PHY sequencing on taimen HW are **[UNPROVEN]**. If USB
+  never enumerates, independent fallbacks are the shim FB0 splash
+  dots (visual heartbeat) and the shim ramoops record (warm reset
+  only) — both HW-unvalidated. UARTDM over a cereal cable remains
+  an *optional fallback only*, not a prerequisite; its firmware
+  clock/pin state at ABL handoff is still **[UNKNOWN]** if used
+  (`research/c9-hw-data.md` §7.4). Expected worst failure shape:
+  bootloader output, then silence/no USB device — not a panic.
+- **LineageOS-vs-stock discrepancy (Gate 8) — RESOLVED (D.1).**
+  Read-only re-check found no LineageOS properties, identical stock
+  fingerprint (system+vendor), `flash.locked=1`,
+  `verifiedbootstate=green`, `ro.oem_unlock_supported=1` — verdict:
+  stock Google firmware (commit `b2f88d3`,
+  `device/hardware-report.md`). Identity and recovery build
+  (`RP1A.201005.004.A1`) are settled; checklist §11 formal ticks and
+  the §12 sign-off remain open (see §4).
+- **OEM-unlock availability (Gate 9).** `ro.oem_unlock_supported=1`
+  but `sys.oem_unlock_allowed=0` (checked 2026-12-20): the toggle
+  exists on this unit (no Verizon-style absence) but is currently
+  **not enabled** — the owner must enable *OEM unlocking* in
+  Developer options (D.6) before `fastboot flashing unlock` works.
+  ABL fastboot `getvar` is minimal (D.2: only `product` answered;
+  `unlocked`/`current-slot`/`version-bootloader` unavailable), so
+  toggle state is read from the Android prop, not getvar.
 
 ## 3. Data-loss consequence statement
 
@@ -151,12 +162,24 @@ contacts/messages, §4 app data, §5 accounts/2FA, §6 authenticator
 migration, §7 SIM/carrier, §8 Wi-Fi, §9 verify-by-opening, §10
 factory image, §11 LineageOS discrepancy, §12 sign-off).
 
-**Current status: nothing is done.** At writing, all 50 checklist
-items are unticked (`- [ ]`, zero `- [x]`), the §0 re-check date
-column is blank, and there is no backup-completion evidence anywhere
-in the repo (Gate 7, **BLOCKED**). The checklist explicitly does not
-authorize an unlock; it only records that backups were made and
-verified by opening the files.
+**Current status: 4/50 ticked, 46 open** (`tools/verify_backup.sh`
+PASS, host-only). Verified 2026-12-20 (commit `b09c5b7`): S1
+photos/videos copied with equal counts + spot-decode (3/4), S2
+Download/Documents/Books/Librera/Audiobooks top-level files copied
+with equal counts (1/3), contacts `.vcf` generated and count-verified
+(57 VCARDs / 70 numbers; S3 formal tick still pending account-sync
+verification). Destination:
+`/mnt/data/backup-pixel2xl-2026-12-20/` on P53 (mode 700). **Owner
+scope was files only — the phone Music folder is explicitly excluded
+and was not copied.** Still open: second independent photo copy,
+app-internal documents, sample-render checks, contacts account-sync,
+messages, call history, app data (WhatsApp etc.), accounts/2FA
+recovery codes, authenticator migration, eSIM/carrier info, Wi-Fi
+passwords, final verify-by-opening pass, §0/§10/§11 formal ticks and
+§12 sign-off. Gate 7 therefore remains **BLOCKED** for GO unless the
+owner signs the sacrificial declaration (§7) for everything in this
+remainder. The checklist explicitly does not authorize an unlock; it
+only records that backups were made and verified by opening the files.
 
 GO requires either (a) the checklist worked to completion and
 verified, or (b) an explicit owner declaration in §7 that this
@@ -179,9 +202,11 @@ Summary — recovery exists **while ABL is alive**, and nothing in the
   `RP1A.201005.004.A1` (bootloader `TMZ30m`):
   `taimen-rp1a.201005.004.a1-factory-2f5c4987.zip`, SHA-256
   `2f5c4987a8e1c29bb2843d7f7d36721d52f2eb25a0fe4c74b3590e34a06eb44f`
-  (re-verified in `research/recovery-plan.md` §1; `/tmp` is ephemeral
-  — re-verify on the host that will run fastboot, and keep a durable
-  copy outside git). Factory scripts were listed/read only, never
+  (D.5, 2026-12-20: durable copy on the fastboot host P53 at
+  `/mnt/data/taimen-factory/`, SHA-256 re-verified there via
+  `tools/verify_backup.sh` with `FACTORY_ZIP=` PASS; the
+  `/tmp/opencode/taimen-factory/` copy is ephemeral staging only,
+  and ABL-dead recovery remains unsecured per plan §8.2). Factory scripts were listed/read only, never
   executed; recovery prefers the manual stepwise sequence in
   `research/recovery-plan.md` §5, stopping on first failure.
 - Bricked slot + ABL alive → `set_active` to a *verified* stock slot
@@ -192,11 +217,13 @@ Summary — recovery exists **while ABL is alive**, and nothing in the
   flash + confirmed stock boot, never with custom images (plan §7).
 - Still owed before unlock (Gate 6 possession check): owner confirms
   the factory image matching the *resolved* build (Gate 8) is
-  downloaded + SHA-verified on lasting storage, `adb`/`fastboot`
-  tooling is present, and the USB-C cereal debug cable
-  (BLSP2 UART1 `0xc1b0000` @115200n8, `docs/debugging.md`) is in hand.
-  The plan on paper is DONE; recovery *capability* at unlock time is
-  not yet evidenced.
+  downloaded + SHA-verified on lasting storage (D.5: done on P53,
+  see above), `adb`/`fastboot` tooling is present on P53
+  (`android-tools`, used for D.1/D.2 and the backup), and the
+  serial-free diagnostics are ready (CDC ACM primary; shim FB0 dots
+  + ramoops fallbacks; cereal/UARTDM optional fallback only, not
+  required). The plan on paper is DONE; ABL-dead recovery capability
+  remains unsecured by design (above).
 
 ## 6. GO criteria (all must hold; mapped to hardware-readiness gates)
 
@@ -209,39 +236,39 @@ Pre-unlock gates — must be DONE before signing GO:
 - [ ] **Gate 7 — Backup complete or device declared sacrificial.**
       `docs/backup-checklist.md` §0–§12 fully ticked/verified, or the
       sacrificial-device declaration signed in §7. (Status today:
-      BLOCKED — all items unticked, §4 above.)
+      BLOCKED — 4/50 ticked; remainder per §4.)
 - [ ] **Gate 8 — LineageOS-vs-stock discrepancy resolved.** Fresh
       read-only re-check (`docs/debugging.md` Phase C set) appended,
       dated and sanitized to `device/hardware-report.md`; the
       resolution (stock / lineage / other slot-device) written down
       and the recovery build re-chosen from the resolved identity.
-      (Status today: BLOCKED.)
+      (Status today: RESOLVED substantively by D.1 stock verdict;
+      formal §11 ticks + §12 sign-off remain.)
 - [ ] **Gate 9 — OEM unlockability proven.** Phase D `fastboot
       getvar` set collected after explicit reboot consent
       (`docs/debugging.md` Phase D): `unlocked=[no]`,
       `current-slot` consistent with the `_b` fallback plan, and the
       OEM-unlocking toggle confirmed present/available on *this*
-      unit (Verizon exclusion). (Status today: PENDING — Phase D
-      is step 1 of §8; if Phase D cannot be completed before
-      signing, this box stays unticked and GO must wait, unless
-      the owner explicitly signs GO for Phase-D-first and accepts
-      that unlock execution (§7 last line) is re-gated on its
-      result — see §7 note.)
+      unit (Verizon exclusion). (Status today: PARTIAL — D.2 getvar
+      done; ABL answers only `product`. `supported=1` /
+      `allowed=0`: toggle exists but is off. Remaining: owner enables
+      OEM unlocking in Developer options (D.6) and `allowed=1` is
+      re-checked before unlock execution.)
 - [ ] **Gate 6 (possession) — Recovery capability in hand.** Resolved-
       build factory image downloaded + SHA-256 verified on durable
-      storage (not only `/tmp`), `adb`/`fastboot` available, cereal
-      cable on hand. (Plan itself: DONE.)
+      storage (not only `/tmp`; D.5 durable P53 copy verified),
+      `adb`/`fastboot` available, serial-free diagnostics in place
+      (CDC ACM/FB0/ramoops; cereal optional only). (Plan: DONE.)
 
 Pre-unlock risk acceptance — owner explicitly accepts, or the item
 is landed first:
 
-- [ ] **Gate 5 — UARTDM/C.9 first-light risk accepted or mitigated.**
-      Either C.9 is landed (GCC/TLMM/tty wedge integrated, lead VM
-      build recorded, full QEMU regression green) or the owner
-      accepts shim-polled-UARTDM + ramoops-only first light with
-      the F1/F2 hang risk and the UNKNOWN firmware clock/pin state
-      (§2). (Status today: PENDING — C.9 uncommitted, not
-      tree-built, §1 above.)
+- [ ] **Gate 5 — Serial-free first-light risk accepted.** C.9–C.12
+      are landed and VM-built (QEMU EL1 PASS), but DWC3 CDC ACM
+      enumeration and the FB0/ramoops fallbacks are HW-unproven:
+      the first boot may produce no USB device at all (§2). The
+      owner accepts this blind-first-boot risk; cereal/UARTDM is
+      optional fallback only, not a prerequisite.
 - [ ] **Gates 3/4 — Blind-first-boot risk accepted.** Owner accepts
       that ABL codec, load/DTB PAs, entry EL and cache state are
       unknown until the P1/P2/P0 probes measure them, and that the
@@ -262,10 +289,13 @@ whatever is written in §7.
 ## 7. Decision
 
 **Recommendation (current default): NO-GO.** Do not authorize
-bootloader unlock yet: Gates 7 and 8 BLOCK, Gate 9 is unverified,
-and C.9 is not yet integrated or tree-built. Host work (C.9
-integration, probe-payload preparation, backup execution) continues
-unaffected.
+bootloader unlock yet: Gate 7 blocks (4/50 — remainder needs
+completion or a sacrificial declaration), the Gate 9 toggle is
+present but not enabled (`allowed=0`), and Gate 5's serial-free
+first-light enumeration is HW-unproven. Gate 8 is resolved and
+C.9–C.12 are landed. Remaining preflight is D.5 (done, above) → D.6
+owner enables OEM unlocking → D.7 this packet's separate GO with
+explicit acceptance of total userdata loss (§3).
 
 Owner: tick exactly one decision, sign and date below. A GO
 signature with any §6 pre-unlock box unticked is not a valid GO.
@@ -310,9 +340,11 @@ new owner decision. **No flashing at any point in this sequence.**
 
 1. **Phase D first (read-only).** After explicit reboot consent,
    `adb reboot bootloader`, then read-only `fastboot getvar`
-   (`product`, `unlocked`, `current-slot`, `version-bootloader`,
-   `secure`, …) per `docs/debugging.md` Phase D. Never `unlock`/
-   `flash`/`erase`/`set_active`/`oem` in this phase. Stop and
+   per `docs/debugging.md` Phase D (D.2 result: ABL TMZ30m answers
+   only `product`; `unlocked`/`current-slot`/`version-bootloader`
+   are unavailable — toggle state comes from Android
+   `sys.oem_unlock_allowed`, D.6). Never `unlock`/`flash`/`erase`/
+   `set_active`/`oem` in this phase. Stop and
    return to NO-GO if Gate 9 fails (toggle unavailable / Verizon
    unit / slot inconsistent with the fallback plan) — before any
    wipe has occurred.
@@ -327,15 +359,19 @@ new owner decision. **No flashing at any point in this sequence.**
    **P0** raw field + appended DTB (P3 legacy LZ4 expected-reject
    confirms frame-only). Payload prints tag + `x0..x3`,
    CurrentEL, SCTLR, own PC, DTB magic/totalsize, `/chosen`
-   cmdline + initrd bounds to UARTDM (cereal cable @115200n8) and
-   ramoops `0xb0000000`, then spins. Pass = marker on UART or
-   ramoops dump after reset. Record the measured contract: codec
+   cmdline + initrd bounds to UARTDM (only if a cereal cable is
+   attached — optional fallback) and to ramoops `0xb0000000`, then
+   spins. Serial-free pass = ramoops dump after warm reset (FB0
+   dots are shim-only, step 4, not in the probes). Record the
+   measured contract: codec
    set, load PA, DTB PA, EL, cache state, initrd bounds.
 4. **Shim boot (only on the probe-winning codec).**
    Image-header shim + OpenBSD payload via `fastboot boot`, per
    `docs/hardware-test-plan.md` §"Shim-on-device sequence": expect
-   shim UARTDM banner → kernel output (with `qcuartdm` integrated:
-   OpenBSD autoconf on the cereal cable). Triage: no marker →
+   shim FB0 splash dots → DWC3 CDC ACM enumeration on the host
+   (`dmesg`, `/dev/ttyACM*`) → kernel output on the CDC ACM console
+   (serial-free primary; UARTDM/cereal optional fallback only).
+   Triage: no marker →
    codec/PA issue, back to probes; marker + hang → DTB/memory-map
    issue; kernel prints then panic → driver/clock issue
    (GCC/BLSP next). Still no flashing — every experiment stays
