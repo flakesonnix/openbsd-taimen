@@ -1,7 +1,11 @@
 # Hardware-readiness audit — unlock gates (desk review, no device contact)
 
 Date: 2026-12-20 (first audit); **refreshed 2026-12-20** with the C.9/C.8
-evidence now on disk (see "Refresh note" below). Scope: read-only audit
+evidence now on disk (see "Refresh note" below); **C.13 freeze note:**
+reference stand is tag `v0.2-c12-serialfree` (`36aa7fe`) + shim FB0
+splash heartbeat (independent visual diagnostic when USB enumeration
+fails; ramoops record retained). No new driver rounds until backup
+completes and a renewed GO/NO-GO audit passes. Scope: read-only audit
 of this repo against the unlock prerequisites in
 `docs/hardware-test-plan.md` (gate: explicit owner decision to unlock)
 plus the task gate list. No `adb`/`fastboot` was run for this audit;
