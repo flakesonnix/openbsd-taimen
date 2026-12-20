@@ -85,12 +85,12 @@ index dcad303..54165a6 100644
  file	dev/fdt/qcgpio_fdt.c		qcgpio
 diff --git a/sys/dev/fdt/qc8998gcc.c b/sys/dev/fdt/qc8998gcc.c
 new file mode 100644
-index 0000000..877f6ab
+index 0000000..50c5c93
 --- /dev/null
 +++ b/sys/dev/fdt/qc8998gcc.c
-@@ -0,0 +1,602 @@
+@@ -0,0 +1,600 @@
 +/*
-+ * Copyright (c) 2026 TODO <TODO@openbsd.org>
++ * Copyright (c) 2026 Lucy <l+openbsd@gelbetasse.org>
 + *
 + * Permission to use, copy, modify, and distribute this software for any
 + * purpose with or without fee is hereby granted, provided that the above
@@ -99,8 +99,6 @@ index 0000000..877f6ab
 + * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
 + * WITH REGARD TO THIS SOFTWARE ANY EXPRESS OR IMPLIED WARRANTIES.
 + *
-+ * NOTE: contributor name/address above is a placeholder (same ISC
-+ * text as kernel/qcuartdm.c).  Replace before upstream submission.
 + */
 +
 +/*

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 TODO <TODO@openbsd.org>
+ * Copyright (c) 2026 Lucy <l+openbsd@gelbetasse.org>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -9,8 +9,6 @@
  * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
  * MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
  *
- * NOTE: contributor name/address above is a placeholder (same ISC
- * text as kernel/qcuartdm.c).  Replace before upstream submission.
  */
 
 /*

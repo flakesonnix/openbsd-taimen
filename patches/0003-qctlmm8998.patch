@@ -99,12 +99,12 @@ index 54165a6..0ea3d5d 100644
  file	dev/fdt/qciic_fdt.c		qciic
 diff --git a/sys/dev/fdt/qc8998tlmm.c b/sys/dev/fdt/qc8998tlmm.c
 new file mode 100644
-index 0000000..80fa4f7
+index 0000000..b19b16a
 --- /dev/null
 +++ b/sys/dev/fdt/qc8998tlmm.c
-@@ -0,0 +1,932 @@
+@@ -0,0 +1,928 @@
 +/*
-+ * Copyright (c) 2026 TODO <TODO@openbsd.org>
++ * Copyright (c) 2026 Lucy <l+openbsd@gelbetasse.org>
 + *
 + * Permission to use, copy, modify, and distribute this software for any
 + * purpose with or without fee is hereby granted, provided that the above
@@ -118,10 +118,6 @@ index 0000000..80fa4f7
 + * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION; ARISING OUT OF
 + * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 + *
-+ * NOTE: contributor name/address above is a placeholder.  Replace it
-+ * with the actual author's name and address before any upstream
-+ * submission.  Licence text is the ISC-style grant used by
-+ * qcgpio_fdt.c / qcuartdm.c in OpenBSD 8.0.
 + */
 +
 +/*

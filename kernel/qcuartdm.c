@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 TODO <TODO@openbsd.org>
+ * Copyright (c) 2026 Lucy <l+openbsd@gelbetasse.org>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -13,10 +13,6 @@
  * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  *
- * NOTE: contributor name/address above is a placeholder.  Replace it
- * with the actual author's name and address before any upstream
- * submission.  Licence text is the ISC-style grant used by
- * qcuart_fdt.c in OpenBSD 8.0.
  */
 
 /*
