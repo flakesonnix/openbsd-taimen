@@ -32,6 +32,21 @@ factory archive SHA-256 verified, docs present). Remaining is
 owner action: personal data/accounts/2FA migration + verify-by-open.
 Gate: D.3/D.4 must not proceed on an unticked backup.
 
+**Factory image ≠ backup.** The verified factory archive (SHA-256
+`2f5c4987…e44f`) proves only that the *stock restore path* is intact
+and downloadable/verifiable offline (`tools/recovery_dryrun.sh`
+PASS). It contains no personal data and is not a substitute for
+the 50-item backup. Both are required: personal backup (D.0) to
+survive the wipe, factory image to restore stock afterwards.
+
+**Cereal cable must be ready before unlock (D.4), not after.**
+Preconditions at unlock/probe time: USB-C Android Debug Cable
+(Easton DIY + FTDI, or usb-cereal build — specs, wiring
+TX→SBU1/A8 RX→SBU2/B8, voltage caution 1.8 V vs 3.3 V:
+`research/usb-c-serial.md`) built/verified with a bench loopback
+or known-good UART device *before* D.4, so the first probe (D.3)
+has its debug channel from the first attempt. No cable, no probe.
+
 ## D.2 Fastboot read-only investigation — DONE (2026-12-20, authorized)
 
 Executed exactly: `adb reboot bootloader`, `fastboot devices`,
