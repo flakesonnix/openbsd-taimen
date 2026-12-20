@@ -59,7 +59,7 @@ qctlmm8998 line (same caution as qcuartdm in 0001).
 ================================================================================
 
 diff --git a/sys/arch/arm64/conf/GENERIC b/sys/arch/arm64/conf/GENERIC
-index f3434eb..b1935de 100644
+index ec5a782..f6881c0 100644
 --- a/sys/arch/arm64/conf/GENERIC
 +++ b/sys/arch/arm64/conf/GENERIC
 @@ -360,6 +360,7 @@ qcdwusb*	at fdt?
@@ -83,7 +83,7 @@ index 389e63c..5553eb2 100644
  # Qualcomm I2C controller
  device	qciic: i2cbus
 diff --git a/sys/dev/fdt/files.fdt b/sys/dev/fdt/files.fdt
-index 54165a6..0ea3d5d 100644
+index e913350..dae9569 100644
 --- a/sys/dev/fdt/files.fdt
 +++ b/sys/dev/fdt/files.fdt
 @@ -753,6 +753,10 @@ file	dev/fdt/qc8998gcc.c	qc8998gcc

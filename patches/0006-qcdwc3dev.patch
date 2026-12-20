@@ -43,10 +43,10 @@ index 0ea3d5d..f20b3b4 100644
  attach	qc8998gcc at fdt
 diff --git a/sys/dev/fdt/qcdwc3dev.c b/sys/dev/fdt/qcdwc3dev.c
 new file mode 100644
-index 0000000..528d628
+index 0000000..070027c
 --- /dev/null
 +++ b/sys/dev/fdt/qcdwc3dev.c
-@@ -0,0 +1,1063 @@
+@@ -0,0 +1,1269 @@
 +/* Copyright (c) 2026 Lucy <l+openbsd@gelbetasse.org> */
 +/*
 + * Permission to use, copy, modify, and distribute this software for any
@@ -98,6 +98,7 @@ index 0000000..528d628
 +#define DWC3_GCTL		0xc110
 +#define DWC3_GSNPSID		0xc120
 +#define DWC3_GHWPARAMS0		0xc140
++#define DWC3_GHWPARAMS3		0xc14c
 +#define DWC3_GUSB2PHYCFG0	0xc200
 +#define DWC3_GUSB3PIPECTL0	0xc2c0
 +#define DWC3_GRXTHRCFG		0xc10c
@@ -118,7 +119,27 @@ index 0000000..528d628
 +#define DWC3_GUSB2PHYCFG_SUSPHY		(1U << 6)
 +#define DWC3_GUSB2PHYCFG_PHYIF_UTMIW	(1U << 3)
 +#define DWC3_GUSB2PHYCFG_TRDTIM(n)	(((n) & 0xf) << 10)
++/* UTMIW personality (Linux core.h): 16-bit UTMI = PHYIF(1) + TRDTIM(5).
++ * Both fields must be mask-cleared before being set (Linux
++ * dwc3_hs_phy_setup); OR-ing TRDTIM(5) over a reset value of e.g. 9
++ * would yield 13. */
++#define DWC3_GUSB2PHYCFG_PHYIF_MASK	DWC3_GUSB2PHYCFG_PHYIF_UTMIW
++#define DWC3_GUSB2PHYCFG_TRDTIM_MASK	(0xfU << 10)
 +#define DWC3_GUSB3PIPECTL_SUSPHY	(1U << 17)
++#define DWC3_GUSB3PIPECTL_UX_EXIT_PX	(1U << 27)
++#define DWC3_GHWPARAMS3_HSPHY_IFC_MASK	(3U << 2)
++/* Qualcomm QSCRATCH (wrapper reg0 + 0xf8800; Linux dwc3-qcom.c). */
++#define DWC3_QSCRATCH_BASE_OFF		0xf8800
++#define DWC3_QSCRATCH_SIZE		0x400
++#define DWC3_QSCRATCH_GENERAL_CFG	0x08
++#define DWC3_QSCRATCH_HS_PHY_CTRL		0x10
++#define DWC3_QSCRATCH_SS_PHY_CTRL		0x30
++#define DWC3_QSCRATCH_PIPE_UTMI_CLK_SEL	(1U << 0)
++#define DWC3_QSCRATCH_PIPE3_PHYSTATUS_SW	(1U << 3)
++#define DWC3_QSCRATCH_PIPE_UTMI_CLK_DIS	(1U << 8)
++#define DWC3_QSCRATCH_UTMI_OTG_VBUS_VALID	(1U << 20)
++#define DWC3_QSCRATCH_LANE0_PWR_PRESENT	(1U << 24)
++#define DWC3_QSCRATCH_SW_SESSVLD_SEL	(1U << 28)
 +#define DWC3_GRXTHRCFG_PKTCNTSEL	(1U << 29)
 +#define DWC3_DCFG_DEVADDR(a)		(((a) & 0x7f) << 3)
 +#define DWC3_DCFG_SPEED_HS		0
@@ -126,8 +147,16 @@ index 0000000..528d628
 +#define DWC3_DCTL_RUN_STOP		(1U << 31)
 +#define DWC3_DCTL_CSFTRST		(1U << 30)
 +#define DWC3_DCTL_CS_ACTIVE		(1U << 16)
++/* Any DCTL RMW must clear ULSTCHNGREQ[8:5] first or the write is
++ * interpreted as a link-state-change request (Linux
++ * dwc3_gadget_dctl_write_safe). */
++#define DWC3_DCTL_ULSTCHNGREQ_MASK	(0xfU << 5)
 +#define DWC3_DSTS_DEVCTRLHLT		(1U << 22)
 +#define DWC3_DSTS_CONNECTSPD_MASK	7U
++#define DWC3_DSTS_SPEED_HS		0U
++#define DWC3_DSTS_SPEED_FS		1U
++#define DWC3_DSTS_SPEED_SS		4U
++#define DWC3_DSTS_SPEED_SSPLUS		5U
 +#define DWC3_DEVTEN_DISC		(1U << 0)
 +#define DWC3_DEVTEN_USBRST		(1U << 1)
 +#define DWC3_DEVTEN_CONNECTDONE		(1U << 2)
@@ -244,6 +273,9 @@ index 0000000..528d628
 +	unsigned int		 sc_rxpos;
 +	struct timeout		 sc_to;
 +	int			 sc_polltx;
++	int			 sc_polling;
++	int			 sc_speed;	/* DSTS.CONNECTSPD, -1 unknown */
++	int			 sc_ready;	/* attach completed the run step */
 +};
 +
 +/* EP0 states */
@@ -323,6 +355,110 @@ index 0000000..528d628
 +wr4(struct dwc3dev_softc *sc, bus_size_t off, uint32_t v)
 +{
 +	bus_space_write_4(sc->sc_iot, sc->sc_ioh, off, v);
++}
++
++/* Linux dwc3_gadget_dctl_write_safe(): clear ULSTCHNGREQ[8:5] (value
++ * "none") so an RMW write is not mistaken for a link-state request. */
++static void
++dwc3dev_dctl_write_safe(struct dwc3dev_softc *sc, uint32_t v)
++{
++	v &= ~DWC3_DCTL_ULSTCHNGREQ_MASK;
++	wr4(sc, DWC3_DCTL, v);
++}
++
++/*
++ * Qualcomm wrapper QSCRATCH pokes (Linux dwc3-qcom.c): UTMI-as-PIPE
++ * reselection + peripheral VBUS override.  The proper home for this
++ * is qcdwusb_attach() (patch 0004 territory; runs before the core is
++ * probed), but qcdwusb.c is an upstream file not owned here, so this
++ * driver does the pokes itself -- strictly evidence-gated and
++ * non-fatal: parent DT node must be the qcom DWC3 wrapper, its reg[0]
++ * must cover the whole QSCRATCH window, and the UTMI dance runs only
++ * when the parent carries qcom,select-utmi-as-pipe-clk (present on
++ * taimen's merged DTBO wrapper; absent on the stock base DT).  Any
++ * failed check skips the poke and attach continues on the core alone
++ * (enumeration may then fail on HW -- documented v0 risk, §11 of
++ * research/c12-dwc3-registers.md).  Must run before the PRTCAPDIR
++ * switch; wrapper clocks are already enabled by the qcdwusb parent,
++ * as on the Linux glue->core probe path.
++ */
++static void
++dwc3dev_qcom_qscratch_poke(struct dwc3dev_softc *sc)
++{
++	uint32_t cells[4], acells, scells, per, i, v;
++	uint64_t base = 0, size = 0;
++	bus_space_handle_t ioh;
++	int parent, gp, len;
++
++	parent = OF_parent(sc->sc_faa->fa_node);
++	if (parent <= 0)
++		return;
++	if (!OF_is_compatible(parent, "qcom,dwc-usb3-msm") &&
++	    !OF_is_compatible(parent, "qcom,dwc3"))
++		return;
++	gp = OF_parent(parent);
++	if (gp <= 0)
++		return;
++	acells = OF_getpropint(gp, "#address-cells", 2);
++	scells = OF_getpropint(gp, "#size-cells", 1);
++	if (acells == 0 || acells > 2 || scells > 2)
++		return;
++	per = acells + scells;
++	len = OF_getpropintarray(parent, "reg", cells, sizeof(cells));
++	if (len < (int)(per * sizeof(uint32_t)))
++		return;
++	for (i = 0; i < acells; i++)
++		base = (base << 32) | cells[i];
++	for (i = 0; i < scells; i++)
++		size = (size << 32) | cells[acells + i];
++	if (size < DWC3_QSCRATCH_BASE_OFF + DWC3_QSCRATCH_SIZE) {
++		printf(": wrapper reg0 too small for QSCRATCH, skipping poke\n");
++		return;
++	}
++	if (bus_space_map(sc->sc_iot, base + DWC3_QSCRATCH_BASE_OFF,
++	    DWC3_QSCRATCH_SIZE, 0, &ioh)) {
++		printf(": can't map QSCRATCH window, skipping poke\n");
++		return;
++	}
++
++	if (OF_getpropbool(parent, "qcom,select-utmi-as-pipe-clk")) {
++		/* UTMI-as-PIPE dance (Linux dwc3_qcom_select_utmi_clk);
++		 * each RMW followed by a readback flush. */
++		v = bus_space_read_4(sc->sc_iot, ioh,
++		    DWC3_QSCRATCH_GENERAL_CFG);
++		v |= DWC3_QSCRATCH_PIPE_UTMI_CLK_DIS;
++		bus_space_write_4(sc->sc_iot, ioh,
++		    DWC3_QSCRATCH_GENERAL_CFG, v);
++		(void)bus_space_read_4(sc->sc_iot, ioh,
++		    DWC3_QSCRATCH_GENERAL_CFG);
++		delay(1000);
++		v |= DWC3_QSCRATCH_PIPE_UTMI_CLK_SEL |
++		    DWC3_QSCRATCH_PIPE3_PHYSTATUS_SW;
++		bus_space_write_4(sc->sc_iot, ioh,
++		    DWC3_QSCRATCH_GENERAL_CFG, v);
++		(void)bus_space_read_4(sc->sc_iot, ioh,
++		    DWC3_QSCRATCH_GENERAL_CFG);
++		delay(1000);
++		v &= ~DWC3_QSCRATCH_PIPE_UTMI_CLK_DIS;
++		bus_space_write_4(sc->sc_iot, ioh,
++		    DWC3_QSCRATCH_GENERAL_CFG, v);
++		(void)bus_space_read_4(sc->sc_iot, ioh,
++		    DWC3_QSCRATCH_GENERAL_CFG);
++	}
++
++	/* VBUS override (Linux dwc3_qcom_vbus_override_enable):
++	 * peripheral role is guaranteed by dwc3dev_match (dr_mode). */
++	v = bus_space_read_4(sc->sc_iot, ioh, DWC3_QSCRATCH_SS_PHY_CTRL);
++	v |= DWC3_QSCRATCH_LANE0_PWR_PRESENT;
++	bus_space_write_4(sc->sc_iot, ioh, DWC3_QSCRATCH_SS_PHY_CTRL, v);
++	(void)bus_space_read_4(sc->sc_iot, ioh, DWC3_QSCRATCH_SS_PHY_CTRL);
++	v = bus_space_read_4(sc->sc_iot, ioh, DWC3_QSCRATCH_HS_PHY_CTRL);
++	v |= DWC3_QSCRATCH_UTMI_OTG_VBUS_VALID |
++	    DWC3_QSCRATCH_SW_SESSVLD_SEL;
++	bus_space_write_4(sc->sc_iot, ioh, DWC3_QSCRATCH_HS_PHY_CTRL, v);
++	(void)bus_space_read_4(sc->sc_iot, ioh, DWC3_QSCRATCH_HS_PHY_CTRL);
++
++	bus_space_unmap(sc->sc_iot, ioh, DWC3_QSCRATCH_SIZE);
 +}
 +
 +static int
@@ -630,12 +766,20 @@ index 0000000..528d628
 +static int
 +dwc3dev_poll_events(struct dwc3dev_softc *sc)
 +{
-+	uint32_t cnt = rd4(sc, DWC3_GEVNTCOUNT0) & DWC3_GEVNTCOUNT_MASK;
-+	uint32_t *ev = (uint32_t *)sc->sc_evbuf.va;
++	uint32_t cnt;
++	uint32_t *ev;
 +	int budget = 64, handled = 0;
 +
-+	if (cnt == 0)
++	if (sc->sc_evbuf.va == NULL || sc->sc_polling)
++		return (0);
++	sc->sc_polling = 1;
++	cnt = rd4(sc, DWC3_GEVNTCOUNT0) & DWC3_GEVNTCOUNT_MASK;
++	ev = (uint32_t *)sc->sc_evbuf.va;
++
++	if (cnt == 0) {
++		sc->sc_polling = 0;
 +		return 0;
++	}
 +	while (cnt >= 4 && budget-- > 0) {
 +		uint32_t e = ev[sc->sc_ev_rd >> 2];
 +		sc->sc_ev_rd = (sc->sc_ev_rd + 4) % 4096;
@@ -654,9 +798,11 @@ index 0000000..528d628
 +				uint32_t k;
 +				if (tp != NULL) {
 +					uint8_t *buf = sc->sc_bulkout[0].va;
++					int s = spltty();
 +					for (k = 0; k < got; k++)
 +						(*linesw[tp->t_line].l_rint)
 +						    (buf[k], tp);
++					splx(s);
 +				}
 +				/* Re-arm single RX TRB. */
 +				dwc3dev_trb_init(&ring[0],
@@ -677,12 +823,32 @@ index 0000000..528d628
 +			}
 +		} else {
 +			int dt = DWC3_EVT_DEVTYPE(e);
-+			if (dt == DWC3_EVTDEV_RESET ||
++			if (dt == DWC3_EVTDEV_CONNECTDONE) {
++				/* Linux dwc3_gadget_conndone_interrupt():
++				 * EP0 MPS follows DSTS.CONNECTSPD (HS/FS
++				 * = 64, SS = 512).  EP0 is already
++				 * programmed 64 in dwc3dev_reset_ep0(),
++				 * correct for this HS-only driver; do not
++				 * rewrite DEPCFG mid-arm (Linux uses
++				 * ACTION_MODIFY, not available here).
++				 * GCTL.RAMCLKSEL is never changed from
++				 * its reset value, so nothing to redo. */
++				uint32_t spd = rd4(sc, DWC3_DSTS) &
++				    DWC3_DSTS_CONNECTSPD_MASK;
++				sc->sc_speed = (int)spd;
++				if (spd == DWC3_DSTS_SPEED_SS ||
++				    spd == DWC3_DSTS_SPEED_SSPLUS)
++					printf("%s: ConnectDone SS speed "
++					    "%u on HS-only driver; EP0 MPS "
++					    "stays 64 [VERIFY]\n",
++					    sc->sc_dev.dv_xname, spd);
++			} else if (dt == DWC3_EVTDEV_RESET ||
 +			    dt == DWC3_EVTDEV_DISCONNECT) {
 +				uint32_t d = rd4(sc, DWC3_DCFG);
 +				wr4(sc, DWC3_DCFG, d & ~(0x7fU << 3));
 +				sc->sc_addr_pending = 0;
 +				sc->sc_configured = 0;
++				sc->sc_speed = -1;
 +				dwc3dev_ep0_arm_setup(sc);
 +			}
 +		}
@@ -690,6 +856,7 @@ index 0000000..528d628
 +	/* Release consumed bytes, re-arm handler busy bit. */
 +	wr4(sc, DWC3_GEVNTCOUNT0,
 +	    (handled * 4) | DWC3_GEVNTCOUNT_EHB);
++	sc->sc_polling = 0;
 +	return handled;
 +}
 +
@@ -721,15 +888,17 @@ index 0000000..528d628
 +	if (!OF_is_compatible(faa->fa_node, "snps,dwc3"))
 +		return (0);
 +	/*
-+	 * xhci_fdt also matches snps,dwc3 (host).  Only claim the node
-+	 * when DT says peripheral (taimen downstream: dr_mode =
-+	 * "peripheral"); otherwise leave it to the host driver.
++	 * xhci_fdt also matches snps,dwc3 (host) and forces host mode.
++	 * Claim the node when DT says peripheral OR is silent
++	 * (stock taimen DT has no dr_mode at all — C.13/A4); reject
++	 * only explicit host/otg roles.  TAIMEN configs additionally
++	 * omit xhci entirely, so no host driver competes there.
 +	 */
 +	len = OF_getprop(faa->fa_node, "dr_mode", buf, sizeof(buf));
 +	if (len <= 0)
-+		return (0);
++		return (1);
 +	buf[sizeof(buf) - 1] = '\0';
-+	return (strcmp(buf, "peripheral") == 0);
++	return (strcmp(buf, "host") != 0 && strcmp(buf, "otg") != 0);
 +}
 +
 +void
@@ -789,27 +958,51 @@ index 0000000..528d628
 +	sc->sc_ev_rd = 0;
 +	sc->sc_configured = 0;
 +	sc->sc_addr_pending = 0;
++	sc->sc_speed = -1;
++	sc->sc_ready = 0;
 +
 +	printf(": DWC3 rev %08x\n", rd4(sc, DWC3_GSNPSID));
-+	(void)rd4(sc, DWC3_GHWPARAMS0);
 +
-+	/* Peripheral mode + core soft reset (bounded polls). */
++	/* Best-effort HS PHY power-on via DT phys (QUSB2); no provider
++	 * (virt/stock-absent) is fine — firmware-trained state assumed. */
++	(void)phy_enable_prop_idx(faa->fa_node, "usb-phy", 0);
++	v = rd4(sc, DWC3_GHWPARAMS0);
++	{
++		uint32_t hsifc = (rd4(sc, DWC3_GHWPARAMS3) &
++		    DWC3_GHWPARAMS3_HSPHY_IFC_MASK) >> 2;
++		if (hsifc != 1 && hsifc != 3)	/* 1=UTMI, 3=UTMI+ULPI */
++			printf(": GHWPARAMS3 HSPHY_IFC %u not UTMI [VERIFY]\n",
++			    hsifc);
++	}
++
++	/*
++	 * Init order follows Linux (research/c12-dwc3-registers.md
++	 * §10.1): QSCRATCH glue pokes -> clear SUSPHY around the
++	 * PRTCAPDIR switch (DRD cores only) -> DCTL core soft reset ->
++	 * PHYCFG (UTMIW) programming.  SUSPHY is re-enabled after the
++	 * gadget is running, below.  ENBLSLPM is left at its reset
++	 * value: Linux clears it only under a quirk DT property whose
++	 * presence/spelling on taimen is [VERIFY --needs DT dump].
++	 */
++	dwc3dev_qcom_qscratch_poke(sc);
++
++	if ((v & 3) == 2) {	/* GHWPARAMS0.MODE = DRD */
++		v = rd4(sc, DWC3_GUSB2PHYCFG0);
++		v &= ~DWC3_GUSB2PHYCFG_SUSPHY;
++		wr4(sc, DWC3_GUSB2PHYCFG0, v);
++		v = rd4(sc, DWC3_GUSB3PIPECTL0);
++		v &= ~DWC3_GUSB3PIPECTL_SUSPHY;
++		wr4(sc, DWC3_GUSB3PIPECTL0, v);
++	}
 +	v = rd4(sc, DWC3_GCTL);
 +	v = (v & ~DWC3_GCTL_PRTCAPDIR_MASK) | DWC3_GCTL_PRTCAPDIR_DEVICE;
-+	v &= ~DWC3_GUSB2PHYCFG_SUSPHY;
 +	wr4(sc, DWC3_GCTL, v);
-+	v = rd4(sc, DWC3_GUSB2PHYCFG0);
-+	v &= ~DWC3_GUSB2PHYCFG_SUSPHY;
-+	v |= DWC3_GUSB2PHYCFG_PHYIF_UTMIW | DWC3_GUSB2PHYCFG_TRDTIM(5);
-+	wr4(sc, DWC3_GUSB2PHYCFG0, v);
-+	v = rd4(sc, DWC3_GUSB3PIPECTL0);
-+	v &= ~DWC3_GUSB3PIPECTL_SUSPHY;
-+	wr4(sc, DWC3_GUSB3PIPECTL0, v);
 +
++	/* Core soft reset (Linux dwc3_core_soft_reset), bounded poll. */
 +	v = rd4(sc, DWC3_DCTL);
-+	v &= ~(DWC3_DCTL_RUN_STOP | DWC3_DCTL_CS_ACTIVE);
++	v &= ~DWC3_DCTL_RUN_STOP;
 +	v |= DWC3_DCTL_CSFTRST;
-+	wr4(sc, DWC3_DCTL, v);
++	dwc3dev_dctl_write_safe(sc, v);
 +	for (i = 0; i < 1000; i++) {
 +		if ((rd4(sc, DWC3_DCTL) & DWC3_DCTL_CSFTRST) == 0)
 +			break;
@@ -819,6 +1012,16 @@ index 0000000..528d628
 +		printf(": core soft reset timeout\n");
 +		return;
 +	}
++
++	/* PHY setup after soft reset (Linux dwc3_hs/ss_phy_setup). */
++	v = rd4(sc, DWC3_GUSB2PHYCFG0);
++	v &= ~DWC3_GUSB2PHYCFG_SUSPHY;
++	v &= ~(DWC3_GUSB2PHYCFG_PHYIF_MASK | DWC3_GUSB2PHYCFG_TRDTIM_MASK);
++	v |= DWC3_GUSB2PHYCFG_PHYIF_UTMIW | DWC3_GUSB2PHYCFG_TRDTIM(5);
++	wr4(sc, DWC3_GUSB2PHYCFG0, v);
++	v = rd4(sc, DWC3_GUSB3PIPECTL0);
++	v &= ~(DWC3_GUSB3PIPECTL_SUSPHY | DWC3_GUSB3PIPECTL_UX_EXIT_PX);
++	wr4(sc, DWC3_GUSB3PIPECTL0, v);
 +
 +	/* Event buffer 0. */
 +	wr4(sc, DWC3_GEVNTADRLO0, (uint32_t)sc->sc_evbuf.pa);
@@ -853,18 +1056,21 @@ index 0000000..528d628
 +	    DWC3_DEVTEN_CONNECTDONE | DWC3_DEVTEN_WKUP |
 +	    DWC3_DEVTEN_CMDCPLT | DWC3_DEVTEN_OVFLOW);
 +	v = rd4(sc, DWC3_DCTL);
-+	v &= ~(0x1fU << 5);			/* ULSTCHNGREQ = none */
-+	v |= DWC3_DCTL_RUN_STOP | DWC3_DCTL_CS_ACTIVE;
-+	wr4(sc, DWC3_DCTL, v);
++	v |= DWC3_DCTL_RUN_STOP;
++	dwc3dev_dctl_write_safe(sc, v);
 +	for (i = 0; i < 2000; i++) {
 +		if ((rd4(sc, DWC3_DSTS) & DWC3_DSTS_DEVCTRLHLT) == 0)
 +			break;
 +		delay(1000);
 +	}
-+	if (i >= 2000)
++	if (i >= 2000) {
++		/* Linux soft_connect propagates -ETIMEDOUT here;
++		 * do not arm the poll timeout or set SUSPHY. */
 +		printf(": DWC3 did not leave halt state\n");
-+	else
-+		printf(": DWC3 peripheral running (polled CDC ACM)\n");
++		return;
++	}
++	printf(": DWC3 peripheral running (polled CDC ACM)\n");
++	sc->sc_ready = 1;
 +	timeout_set(&sc->sc_to, dwc3dev_timeout, sc);
 +	timeout_add_msec(&sc->sc_to, 10);
 +
@@ -918,8 +1124,8 @@ index 0000000..528d628
 +	struct tty *tp;
 +	int s;
 +
-+	if (sc == NULL)
-+		return (ENXIO);
++	if (sc == NULL || !sc->sc_ready)
++		return (ENXIO);	/* attach failed before the run step */
 +	s = spltty();
 +	if (sc->sc_tty == NULL)
 +		tp = sc->sc_tty = ttymalloc(0);

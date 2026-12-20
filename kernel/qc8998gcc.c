@@ -111,13 +111,55 @@
  *      while get_frequency still reports the nominal table rate.
  *      cmd_rcgr: 0x1a00c/0x1c00c/0x1e00c (BLSP1 UART1..3),
  *      0x2700c/0x2900c/0x2b00c (BLSP2 UART1..3).
- *   4. No resets, no GDSC/power domains, no parent selection
- *      (cd_set_parent stays NULL): reset_register() is never
- *      called, so reset_assert/deassert through GCC is a no-op in
- *      ofw_clock and power-domain consumers get nothing.  Firmware
- *      deasserted the UART resets and powered the domains before
- *      boot; a later stage can add BCR/GDSC handling from the same
- *      Linux file (GCC_*_BCR / *_GDSC IDs in the bindings header).
+ *   4. RESETS (USB subset only): reset_register() is called in
+ *      attach() with qc8998gcc_reset(), a generic BCR
+ *      read-modify-write of BIT(0) (set = assert, clear =
+ *      deassert; Linux qcom_reset_ops with the reset map's
+ *      default bit 0).  Only the seven USB-related BCRs in the
+ *      table below are implemented; every other ID is a silent
+ *      no-op, like the dummy clocks.  ID SPACE DEPENDS ON
+ *      COMPATIBLE: upstream DTs ("qcom,gcc-msm8998") use
+ *      dt-bindings IDs, but the stock taimen DT presents
+ *      "qcom,gcc-8998-v2" with downstream IDs (msm-clocks-8998.h
+ *      "GCC block resets"; verified against the stock pairs in
+ *      research/c9-hw-data.md: ssusb reset <phandle 0x3e, 7>,
+ *      qusb <0>, ssphy <8, 9>, ufshc <6>).  The spaces collide
+ *      (upstream 7 = GCC_BLSP2_QUP2_BCR, not USB), so attach()
+ *      picks the space from the compatible: "qcom,gcc-msm8998"
+ *      -> upstream, anything else that matched -> downstream.
+ *      A shim DT that rewrites reset cells to upstream IDs must
+ *      also present the upstream compatible, or its USB resets
+ *      (18, 69..) fall outside the downstream table and boot
+ *      keeps relying on firmware state.  RISK: asserting a BCR
+ *      sets BIT(0) on live firmware state.  Mitigation: the
+ *      DWC3 wrapper (qcdwusb) only deasserts at attach, and
+ *      deassert (clear BIT(0)) is idempotent on an
+ *      already-deasserted BCR; the only in-tree assert caller
+ *      is qcqusb2phy's power_on pulse (assert, 100us,
+ *      deassert, before PHY init with clocks already on).
+ *      Never assert a USB BCR while its block is live or
+ *      before its clocks/power domain are up (Linux
+ *      gdsc_enable deasserts resets only after power-up).
+ *   5. GDSC POWER DOMAINS (stub): power_domain_register() is
+ *      called in attach() (ofw_power.h API fits:
+ *      pd_enable(cookie, cells, on) void) but
+ *      qc8998gcc_pd_enable() is a no-op for every ID and never
+ *      touches GDSCR.  Upstream IDs/regs (gcc_msm8998_gdscs,
+ *      all VOTABLE): PCIE_0_GDSC 0 @0x6b004, UFS_GDSC 1
+ *      @0x75004, USB_30_GDSC 2 @0xf004, LPASS_ADSP_GDSC 3
+ *      @0x7d034, LPASS_CORE_GDSC 4 @0x7d038; the stock DT has
+ *      no #power-domain-cells and no power-domains props, so
+ *      on stock boot nothing calls this.  TODO real
+ *      USB_30_GDSC: gdsc_init clears HW_CONTROL BIT(1) |
+ *      SW_OVERRIDE BIT(2) and programs the EN_REST/EN_FEW/
+ *      CLK_DIS wait fields in GDSCR 0xf004; gdsc_enable
+ *      (PWRSTS_RET_ON, VOTABLE) clears SW_COLLAPSE BIT(0) and
+ *      polls PWR_ON BIT(31); gdsc_disable is a no-op for
+ *      RET_ON.  Until that lands, domains are assumed powered
+ *      by firmware, same as the dummy clocks.  No parent
+ *      selection either (cd_set_parent stays NULL); firmware
+ *      deasserted the UART resets before boot (UART nodes
+ *      carry no resets prop in stock or upstream DTs).
  *
  * Integration (lead, not done here -- this file only):
  *   sys/dev/fdt/files.fdt gains, qccpu-style (no `with' suffix;
@@ -142,6 +184,7 @@
 
 #include <dev/ofw/openfirm.h>
 #include <dev/ofw/ofw_clock.h>
+#include <dev/ofw/ofw_power.h>
 #include <dev/ofw/fdt.h>
 
 /* Linux dt-bindings IDs (qcom,gcc-msm8998.h), see header comment. */
@@ -194,9 +237,59 @@ static const struct qc8998gcc_branch qc8998gcc_branches[] = {
 	/* GCC_BLSP1_AHB_CLK / GCC_BLSP2_AHB_CLK: voted, reg 0x52004 */
 	{ 37, 0x52004, (1U << 17) },
 	{ 54, 0x52004, (1U << 15) },
+	/* USB HS branches (C.13/A1 audit, all BIT(0), enable==halt reg):
+	 * 71 CFG_NOC_USB3_AXI, 32 AGGRE1_USB3_AXI (both parented to the
+	 * usb30 master RCG, root cmd 0xf014), 116 USB30_MASTER (+ROOT_EN
+	 * 0xf014), 117 USB30_MOCK_UTMI (+ROOT_EN 0xf028), 118 SLEEP,
+	 * 121 PHY_CFG_AHB2PHY, 170 RX1_USB2_CLKREF. */
+	{ 71,  0x5018,  (1U << 0) },
+	{ 32,  0x82024, (1U << 0) },
+	{ 116, 0xf008,  (1U << 0) },
+	{ 117, 0xf010,  (1U << 0) },
+	{ 118, 0xf00c,  (1U << 0) },
+	{ 121, 0x6a004, (1U << 0) },
+	{ 170, 0x88014, (1U << 0) },
 };
 #define	QCGCC8998_NBRANCHES	(sizeof(qc8998gcc_branches) / \
 				sizeof(qc8998gcc_branches[0]))
+
+/*
+ * USB-related BCRs: {upstream ID, downstream ID (-1 = none),
+ * register}, BIT(0) is the reset bit in every row (Linux
+ * qcom_reset_map entries carry no explicit bit, so bit 0;
+ * downstream gcc_8998_resets likewise).  Registers are
+ * identical in both ID spaces.
+ *   GCC_USB_30_BCR            18 /  7   0x0f000  ssusb "core_reset"
+ *   GCC_USB3_PHY_BCR          69 /  8   0x50020  ssphy "phy"
+ *   GCC_USB3PHY_PHY_BCR       70 /  9   0x50024  ssphy "phy_phy"
+ *   GCC_USB3_DP_PHY_BCR       71 /  -   0x50028  upstream only
+ *   GCC_USB_PHY_CFG_AHB2PHY_BCR 74 / -  0x6a000  upstream only
+ *   GCC_QUSB2PHY_PRIM_BCR     106 /  0  0x12000  qusb reset
+ *   GCC_QUSB2PHY_SEC_BCR      107 /  1  0x12004  qusb sec phy
+ * Upstream: qcom,gcc-msm8998.h IDs + gcc_msm8998_resets[] in
+ * gcc-msm8998.c.  Downstream: msm-clocks-8998.h "GCC block
+ * resets" IDs + gcc_8998_resets[] in downstream-gcc8998.c
+ * (14 entries 0..13; no DP/cfg-ahb rows, hence -1 above).
+ */
+#define	QCGCC8998_BCR_BIT	(1U << 0)
+
+struct qc8998gcc_reset {
+	uint32_t		 upstream;
+	int			 downstream;
+	uint32_t		 reg;
+};
+
+static const struct qc8998gcc_reset qc8998gcc_resets[] = {
+	{ 18,   7, 0x0f000 },	/* GCC_USB_30_BCR / USB_30_BCR */
+	{ 69,   8, 0x50020 },	/* GCC_USB3_PHY_BCR / USB3_PHY_BCR */
+	{ 70,   9, 0x50024 },	/* GCC_USB3PHY_PHY_BCR / USB3PHY_PHY_BCR */
+	{ 71,  -1, 0x50028 },	/* GCC_USB3_DP_PHY_BCR (upstream only) */
+	{ 74,  -1, 0x6a000 },	/* GCC_USB_PHY_CFG_AHB2PHY_BCR (upstream only) */
+	{ 106,  0, 0x12000 },	/* GCC_QUSB2PHY_PRIM_BCR / QUSB2PHY_PRIM_BCR */
+	{ 107,  1, 0x12004 },	/* GCC_QUSB2PHY_SEC_BCR / QUSB2PHY_SEC_BCR */
+};
+#define	QCGCC8998_NRESETS	(sizeof(qc8998gcc_resets) / \
+				sizeof(qc8998gcc_resets[0]))
 
 /*
  * cmd_rcgr per UART slot (BLSP1 UART1..3, BLSP2 UART1..3), from the
@@ -252,13 +345,20 @@ struct qc8998gcc_softc {
 	bus_space_handle_t	 sc_ioh;
 	bus_size_t		 sc_size;
 	struct clock_device	 sc_cd;
+	struct reset_device	 sc_rd;
+	struct power_domain_device sc_pd;
+	/* Reset ID space: 1 = downstream (stock), 0 = upstream. */
+	int			 sc_downstream_resets;
 	uint32_t		 sc_xo_freq;
 	/* Requested rates per UART slot: BLSP1 U1..U3, BLSP2 U1..U3. */
 	uint32_t		 sc_uart_freq[6];
 	/* Provider-side enable refcount per qc8998gcc_branches[] row. */
-	int			 sc_branch_count[8];
+	int			 sc_branch_count[16];
 	/* Shared ROOT_EN refcount per UART slot (gated + SRC paths). */
 	int			 sc_root_count[6];
+	/* USB RCG ROOT_EN refcounts: [0]=master (71/32/116/163 @0xf014),
+	 * [1]=mock UTMI (117/164 @0xf028). */
+	int			 sc_usb_root_count[2];
 };
 
 #define	HREAD4(sc, reg)	(bus_space_read_4((sc)->sc_iot, (sc)->sc_ioh, (reg)))
@@ -274,6 +374,8 @@ void	qc8998gcc_attach(struct device *, struct device *, void *);
 uint32_t qc8998gcc_get_frequency(void *, uint32_t *);
 int	qc8998gcc_set_frequency(void *, uint32_t *, uint32_t);
 void	qc8998gcc_enable(void *, uint32_t *, int);
+void	qc8998gcc_reset(void *, uint32_t *, int);
+void	qc8998gcc_pd_enable(void *, uint32_t *, int);
 
 const struct cfattach qc8998gcc_ca = {
 	sizeof(struct qc8998gcc_softc), qc8998gcc_match, qc8998gcc_attach
@@ -299,6 +401,14 @@ qc8998gcc_xlate(uint32_t id)
 	case 0x8f283c1dU: return (54);	/* BLSP2_AHB_CLK */
 	case 0xc3298bd7U: return (53);	/* BLSP1_UART3_APPS_CLK */
 	case 0x8caa5b4fU: return (37);	/* BLSP1_AHB_CLK */
+	/* Stock hashed USB IDs (MD5(clock-name)[:4]BE, C.13/A1): */
+	case 0xb3b4e2cbU: return (116);	/* gcc_usb30_master_clk */
+	case 0x9ea4c2d9U: return (71);	/* gcc_cfg_noc_usb3_axi_clk */
+	case 0xc5c3fbe8U: return (32);	/* gcc_aggre1_usb3_axi_clk */
+	case 0xa800b65aU: return (117);	/* gcc_usb30_mock_utmi_clk */
+	case 0xd0b65c92U: return (118);	/* gcc_usb30_sleep_clk */
+	case 0x53351d25U: return (170);	/* gcc_rx1_usb2_clkref_clk */
+	case 0xd1231a0eU: return (121);	/* gcc_usb_phy_cfg_ahb2phy_clk */
 	default: return (id);
 	}
 }
@@ -453,6 +563,15 @@ qc8998gcc_attach(struct device *parent, struct device *self, void *aux)
 	for (i = 0; i < 6; i++)
 		sc->sc_uart_freq[i] = 0;
 
+	/*
+	 * Reset ID space follows the compatible (header note 4):
+	 * stock "qcom,gcc-8998-v2" DTs use downstream IDs,
+	 * upstream "qcom,gcc-msm8998" uses dt-bindings IDs.
+	 * match() guarantees one of the two spellings matched.
+	 */
+	sc->sc_downstream_resets =
+	    !OF_is_compatible(faa->fa_node, "qcom,gcc-msm8998");
+
 	printf("\n");
 
 	sc->sc_cd.cd_node = faa->fa_node;
@@ -461,6 +580,19 @@ qc8998gcc_attach(struct device *parent, struct device *self, void *aux)
 	sc->sc_cd.cd_set_frequency = qc8998gcc_set_frequency;
 	sc->sc_cd.cd_enable = qc8998gcc_enable;
 	clock_register(&sc->sc_cd);
+
+	sc->sc_rd.rd_node = faa->fa_node;
+	sc->sc_rd.rd_cookie = sc;
+	sc->sc_rd.rd_reset = qc8998gcc_reset;
+	reset_register(&sc->sc_rd);
+
+	/* GDSC stub: registered, but the callback is a no-op
+	 * (header note 5).  Both register() calls silently skip
+	 * registration when the node has no phandle. */
+	sc->sc_pd.pd_node = faa->fa_node;
+	sc->sc_pd.pd_cookie = sc;
+	sc->sc_pd.pd_enable = qc8998gcc_pd_enable;
+	power_domain_register(&sc->sc_pd);
 }
 
 uint32_t
@@ -517,12 +649,19 @@ qc8998gcc_enable(void *cookie, uint32_t *cells, int on)
 {
 	struct qc8998gcc_softc *sc = cookie;
 	uint32_t id = qc8998gcc_xlate(cells[0]);
-	uint32_t i, cmd_rcgr;
-	int slot;
+	uint32_t i, cmd_rcgr, usb_cmd = 0;
+	int slot, usb_root = -1;
 
 	if (id >= QCGCC8998_NUM_CLKS)
 		return;
 	slot = qc8998gcc_uart_slot(id);
+	if (id == 71 || id == 32 || id == 116) {
+		usb_root = 0;	/* shared usb30 master RCG */
+		usb_cmd = 0xf014;
+	} else if (id == 117) {
+		usb_root = 1;	/* mock UTMI RCG */
+		usb_cmd = 0xf028;
+	}
 	for (i = 0; i < QCGCC8998_NBRANCHES; i++) {
 		if (qc8998gcc_branches[i].id != id)
 			continue;
@@ -551,6 +690,13 @@ qc8998gcc_enable(void *cookie, uint32_t *cells, int on)
 					    QCGCC8998_CMD_ROOT_EN);
 			}
 			sc->sc_branch_count[i]++;
+			if (usb_root >= 0) {
+				if (sc->sc_usb_root_count[usb_root] == 0 &&
+				    usb_cmd + 4 <= sc->sc_size)
+					HSET4(sc, usb_cmd,
+					    QCGCC8998_CMD_ROOT_EN);
+				sc->sc_usb_root_count[usb_root]++;
+			}
 			if (slot >= 0)
 				sc->sc_root_count[slot]++;
 		} else {
@@ -568,7 +714,33 @@ qc8998gcc_enable(void *cookie, uint32_t *cells, int on)
 						    QCGCC8998_RCG_CMD_OFF,
 						    QCGCC8998_CMD_ROOT_EN);
 				}
+				if (usb_root >= 0) {
+					if (sc->sc_usb_root_count[usb_root] > 0)
+						sc->sc_usb_root_count[usb_root]--;
+					if (sc->sc_usb_root_count[usb_root] == 0 &&
+					    usb_cmd + 4 <= sc->sc_size)
+						HCLR4(sc, usb_cmd,
+						    QCGCC8998_CMD_ROOT_EN);
+				}
 			}
+		}
+		return;
+	}
+	/* USB master/mock SRC IDs: ROOT_EN only (shared refcount). */
+	if (id == 163 || id == 164) {
+		int ridx = (id == 163) ? 0 : 1;
+		uint32_t c = ridx ? 0xf028 : 0xf014;
+		if (c + 4 > sc->sc_size)
+			return;
+		if (on) {
+			if (sc->sc_usb_root_count[ridx] == 0)
+				HSET4(sc, c, QCGCC8998_CMD_ROOT_EN);
+			sc->sc_usb_root_count[ridx]++;
+		} else {
+			if (sc->sc_usb_root_count[ridx] > 0)
+				sc->sc_usb_root_count[ridx]--;
+			if (sc->sc_usb_root_count[ridx] == 0)
+				HCLR4(sc, c, QCGCC8998_CMD_ROOT_EN);
 		}
 		return;
 	}
@@ -597,4 +769,59 @@ qc8998gcc_enable(void *cookie, uint32_t *cells, int on)
 		return;
 	}
 	/* All other IDs < NUM_CLKS: dummy-enabled no-op. */
+}
+
+/*
+ * Reset provider callback (ofw_clock reset_device): cells[0]
+ * is the reset ID in the flavor selected at attach (header
+ * note 4).  Assert sets the BCR BIT(0), deassert clears it;
+ * no delay here -- consumers that pulse a reset time the
+ * assert/deassert pair themselves (qcqusb2phy does 100us).
+ * IDs outside qc8998gcc_resets[] are a silent no-op.
+ */
+void
+qc8998gcc_reset(void *cookie, uint32_t *cells, int assert)
+{
+	struct qc8998gcc_softc *sc = cookie;
+	uint32_t id, i;
+
+	if (cells == NULL)
+		return;
+	id = cells[0];
+	for (i = 0; i < QCGCC8998_NRESETS; i++) {
+		if (sc->sc_downstream_resets) {
+			if (qc8998gcc_resets[i].downstream < 0 ||
+			    (uint32_t)qc8998gcc_resets[i].downstream != id)
+				continue;
+		} else if (qc8998gcc_resets[i].upstream != id)
+			continue;
+		if (qc8998gcc_resets[i].reg + 4 > sc->sc_size)
+			return;	/* window checked in attach; be safe */
+		if (assert)
+			HSET4(sc, qc8998gcc_resets[i].reg,
+			    QCGCC8998_BCR_BIT);
+		else
+			HCLR4(sc, qc8998gcc_resets[i].reg,
+			    QCGCC8998_BCR_BIT);
+		return;
+	}
+	/* Every other ID: dummy no-op (see header note 4). */
+}
+
+/*
+ * GDSC power-domain provider callback: registered so an
+ * upstream DT consumer's power_domain_enable() (e.g. the
+ * DWC3 wrapper's <&gcc USB_30_GDSC>) resolves to this
+ * provider, but deliberately a no-op -- GDSCR is never
+ * touched and domains stay in their firmware state (header
+ * note 5 has the real USB_30_GDSC sequence as TODO).
+ * cells[0] is the GDSC ID (USB_30_GDSC = 2); both enable
+ * and disable are no-ops until then.
+ */
+void
+qc8998gcc_pd_enable(void *cookie, uint32_t *cells, int on)
+{
+	(void)cookie;
+	(void)cells;
+	(void)on;
 }
