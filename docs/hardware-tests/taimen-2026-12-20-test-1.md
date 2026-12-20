@@ -78,9 +78,13 @@ rejection is then the measurement).
    only; a fastboot reject alone is a valid FAIL-for-P1 result
    (codec data), not a device failure.
 
-Expected: ABL accepts (host OKAY) and/or ramoops `TAIM`-class
-probe record appears after warm reset (serial-free pass evidence);
-UARTDM output only if a cereal cable were attached (not planned).
+Expected (corrected by the P1 instrumentation audit,
+`taimen-2026-12-20-p1-instrumentation-audit.md`): host-visible
+evidence is the fastboot accept/reject result only. The as-built
+stub (older shim, UARTDM build) has **no ramoops record and no
+FB0 dots**, so entry/die outcomes are UARTDM-only and invisible
+serial-free without a cereal tap; a ramoops record would
+require a rebuilt probe (audit options C/D, not authorized).
 
 Actual: **none — no command was run against the device beyond
 passive enumeration (`adb devices`, `fastboot devices`, `lsusb`)
