@@ -636,7 +636,7 @@ index 0000000..5ebb732
 +		if (result == baud)
 +			break;
 +	}
-+	if (best < 0 || bestdiff * 100 / baud > 2)
++	if (best < 0 || bestdiff * 100 > baud * 2)
 +		return -1;
 +
 +	*code = qcuartdm_baud_table[best].code;

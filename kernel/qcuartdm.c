@@ -518,7 +518,7 @@ qcuartdm_baud_lookup(long freq, long baud, uint8_t *code, uint32_t *ipr)
 		if (result == baud)
 			break;
 	}
-	if (best < 0 || bestdiff * 100 / baud > 2)
+	if (best < 0 || bestdiff * 100 > baud * 2)
 		return -1;
 
 	*code = qcuartdm_baud_table[best].code;

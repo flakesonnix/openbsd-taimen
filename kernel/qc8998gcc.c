@@ -66,7 +66,7 @@
  *   (Linux gcc_msm8998_desc.num_clks = ARRAY_SIZE of the ID-indexed
  *   array, i.e. 190).  The first two downstream consumers are
  *   GCC_BLSP1_UART3_APPS_CLK (53, taimen BT UART on BLSP1) and
- *   GCC_BLSP2_UART1_APPS_CLK (68, taimen console UART on BLSP2).
+ *   GCC_BLSP2_UART2_APPS_CLK (69, taimen console UART on BLSP2).
  *   There is no XO clock ID in these bindings: XO is a GCC input
  *   ("xo"/xo_board), provided by the fixed-clock/rpmcc node, never
  *   by this driver.
@@ -286,7 +286,7 @@ struct cfdriver qc8998gcc_cd = {
 /*
  * Stock taimen DTs (ABL runtime, verified in research/c9-hw-data.md)
  * use hashed Android clock IDs, not upstream dt-bindings numbering:
- *   BLSP2 UART1 core 0x1e1965a3, iface 0x8f283c1d
+ *   BLSP2 UART2 core 0x1e1965a3, iface 0x8f283c1d
  *   BLSP1 UART3 core 0xc3298bd7, iface 0x8caa5b4f
  * Translate those four to the upstream branch IDs above; every other
  * ID passes through unchanged (upstream DTs already use 0..189).

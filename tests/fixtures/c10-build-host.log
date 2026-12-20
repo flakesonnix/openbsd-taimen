@@ -1,0 +1,99 @@
+[07:37:32 +   0s] preflight OK: repo=/home/lucy/taimen-c3/repo
+[07:37:32 +   0s]   patches: /home/lucy/taimen-c3/repo/patches/0001-qcuartdm-driver.patch /home/lucy/taimen-c3/repo/patches/0002-qcgcc8998.patch /home/lucy/taimen-c3/repo/patches/0003-qctlmm8998.patch /home/lucy/taimen-c3/repo/patches/0004-qcdwusb-compat.patch /home/lucy/taimen-c3/repo/patches/0005-smmu-v2.patch
+[07:37:32 +   0s]   sys.tar.gz=/home/lucy/taimen-c3/vm/sys.tar.gz mr.fs=/home/lucy/taimen-c3/vm/mr.fs
+[07:37:32 +   0s] generated guest script passes local sh -n
+[07:37:32 +   0s] host=mireo assumed; VM_DIR=/home/lucy/taimen-c3/vm ssh=taimen@localhost:2222 jobs=4
+[07:37:34 +   2s] guest sshd reachable as taimen@localhost:2222
+[07:37:35 +   3s] staging guest dir /tmp/taimen-c9 (rm -rf + mkdir over ssh)
+[07:37:37 +   5s] scp sys.tar.gz + mr.fs
+[07:38:15 +  43s] scp drivers + TAIMENRD + patches
+[07:38:25 +  53s] staged: sys.tar.gz mr.fs qc8998gcc.c qc8998tlmm.c qcuartdm.c TAIMENRD patches/ build-guest.sh
+[07:38:25 +  53s] launching guest build via --root-console (nohup, log: /tmp/taimen-c9/build.log)
+[07:38:25 +   0s] VM_DIR=/home/lucy/taimen-c3/vm EFI=/nix/store/9ip8kp9szyl3anx280wwh43z8zjjczh5-qemu-11.1.2/share/qemu/edk2-aarch64-code.fd template=/home/lucy/taimen-c3/repo/tools/vm/autoinstall.conf python=/nix/store/zw57vzaiyww9x37hdjqv7xc2p5r2q1fy-python3-3.13.13-env/bin/python3 mem=4096M smp=4 ssh_port=2222
+
+>>> SEND: 
+
+
+OpenBSD/arm64 (taimen-vm.my.domain) (console)
+
+login: 
+>>> SEND: root
+root
+Password:
+>>> SEND: taimen-vm
+
+Last login: Sun Dec 20 03:54:37 on console
+OpenBSD 8.0 (GENERIC.MP) #122: Wed Oct  7 04:51:11 MDT 2026
+
+Welcome to OpenBSD: The proactively secure Unix-like operating system.
+
+Please use the sendbug(1) utility to report bugs in the system.
+Before reporting a bug, please try to reproduce it with the latest
+version of the code.  With bug reports, please try to ensure that
+enough information to reproduce the problem is enclosed, and if a
+known fix for it exists, include that as well.
+
+You have mail.
+taimen-vm# 
+[shell ok] True
+
+>>> SEND: chmod +x /tmp/taimen-c9/build-guest.sh
+chmod +x /tmp/taimen-c9/build-guest.sh
+taimen-vm# 
+>>> SEND: nohup env TAIMENRD_C9_JOBS=4 sh /tmp/taimen-c9/build-guest.sh >/tmp/taimen-c9/build.log 2>&1 </dev/null &
+nohup env TAIMENRD_C9_JOBS=4 sh /tmp/taimen-c9/build-guest.sh >/tmpmp/taimen-c9/build-guest.sh >/tmp                                             </taimen-c9/build.log 2>&1 </dev/null &
+[1] 80147
+taimen-vm# 
+[done]
+[07:38:47 +  75s] guest build launched detached; polling status (timeout 7200s)
+[07:38:49 +  77s] waiting (+77s, status=RUNNING); guest log tail:
+uid=0(root) gid=0(wheel) groups=0(wheel), 2(kmem), 3(sys), 4(tty), 5(operator), 20(staff), 31(guest)
+OpenBSD taimen-vm.my.domain 8.0 GENERIC.MP#122 arm64
+==> fresh extract sys.tar.gz -> /usr/obj/build
+[07:39:12 + 100s] waiting (+100s, status=RUNNING); guest log tail:
+uid=0(root) gid=0(wheel) groups=0(wheel), 2(kmem), 3(sys), 4(tty), 5(operator), 20(staff), 31(guest)
+OpenBSD taimen-vm.my.domain 8.0 GENERIC.MP#122 arm64
+==> fresh extract sys.tar.gz -> /usr/obj/build
+[07:39:35 + 123s] waiting (+123s, status=RUNNING); guest log tail:
+uid=0(root) gid=0(wheel) groups=0(wheel), 2(kmem), 3(sys), 4(tty), 5(operator), 20(staff), 31(guest)
+OpenBSD taimen-vm.my.domain 8.0 GENERIC.MP#122 arm64
+==> fresh extract sys.tar.gz -> /usr/obj/build
+[07:40:01 + 149s] waiting (+149s, status=RUNNING); guest log tail:
+uid=0(root) gid=0(wheel) groups=0(wheel), 2(kmem), 3(sys), 4(tty), 5(operator), 20(staff), 31(guest)
+OpenBSD taimen-vm.my.domain 8.0 GENERIC.MP#122 arm64
+==> fresh extract sys.tar.gz -> /usr/obj/build
+[07:40:26 + 174s] waiting (+174s, status=RUNNING); guest log tail:
+uid=0(root) gid=0(wheel) groups=0(wheel), 2(kmem), 3(sys), 4(tty), 5(operator), 20(staff), 31(guest)
+OpenBSD taimen-vm.my.domain 8.0 GENERIC.MP#122 arm64
+==> fresh extract sys.tar.gz -> /usr/obj/build
+[07:40:52 + 200s] waiting (+200s, status=RUNNING); guest log tail:
+uid=0(root) gid=0(wheel) groups=0(wheel), 2(kmem), 3(sys), 4(tty), 5(operator), 20(staff), 31(guest)
+OpenBSD taimen-vm.my.domain 8.0 GENERIC.MP#122 arm64
+==> fresh extract sys.tar.gz -> /usr/obj/build
+[07:41:17 + 225s] waiting (+225s, status=RUNNING); guest log tail:
+uid=0(root) gid=0(wheel) groups=0(wheel), 2(kmem), 3(sys), 4(tty), 5(operator), 20(staff), 31(guest)
+OpenBSD taimen-vm.my.domain 8.0 GENERIC.MP#122 arm64
+==> fresh extract sys.tar.gz -> /usr/obj/build
+[07:41:43 + 251s] waiting (+251s, status=RUNNING); guest log tail:
+uid=0(root) gid=0(wheel) groups=0(wheel), 2(kmem), 3(sys), 4(tty), 5(operator), 20(staff), 31(guest)
+OpenBSD taimen-vm.my.domain 8.0 GENERIC.MP#122 arm64
+==> fresh extract sys.tar.gz -> /usr/obj/build
+[07:42:15 + 283s] waiting (+283s, status=RUNNING); guest log tail:
+uid=0(root) gid=0(wheel) groups=0(wheel), 2(kmem), 3(sys), 4(tty), 5(operator), 20(staff), 31(guest)
+OpenBSD taimen-vm.my.domain 8.0 GENERIC.MP#122 arm64
+==> fresh extract sys.tar.gz -> /usr/obj/build
+[07:42:39 + 307s] waiting (+307s, status=RUNNING); guest log tail:
+uid=0(root) gid=0(wheel) groups=0(wheel), 2(kmem), 3(sys), 4(tty), 5(operator), 20(staff), 31(guest)
+OpenBSD taimen-vm.my.domain 8.0 GENERIC.MP#122 arm64
+==> fresh extract sys.tar.gz -> /usr/obj/build
+[07:43:03 + 331s] waiting (+331s, status=RUNNING); guest log tail:
+uid=0(root) gid=0(wheel) groups=0(wheel), 2(kmem), 3(sys), 4(tty), 5(operator), 20(staff), 31(guest)
+OpenBSD taimen-vm.my.domain 8.0 GENERIC.MP#122 arm64
+==> fresh extract sys.tar.gz -> /usr/obj/build
+[07:43:27 + 355s] waiting (+355s, status=RUNNING); guest log tail:
+Hunk #3 succeeded at 121.
+Hunk #4 succeeded at 131.
+done
+[07:43:50 + 378s] guest build reported: FAIL rc=1
+[07:43:51 + 379s] guest build log saved: /home/lucy/taimen-c3/vm/build-taimenrd-c9.guest.log
+[07:43:51 + 379s] ERROR: guest build FAILED; see /home/lucy/taimen-c3/vm/build-taimenrd-c9.guest.log (guest copy: /tmp/taimen-c9/build.log)
